@@ -135,7 +135,12 @@ unit llvmpara;
           paraloc:=hp.paraloc[side].location;
           if assigned(paraloc) then
             begin
-              if assigned(paraloc^.next) and
+              if (assigned(paraloc^.next)
+{$ifdef arm}
+                  or ((hp.paraloc[side].def.typ=floatdef) and
+                      (paraloc^.loc in [LOC_REGISTER,LOC_FPUREGISTER,LOC_MMREGISTER]))
+{$endif arm}
+                 ) and
                  (hp.paraloc[side].def.typ in [orddef,enumdef,floatdef]) then
                 begin
                   if not(paraloc^.loc in [LOC_REGISTER,LOC_FPUREGISTER,LOC_MMREGISTER]) then
@@ -289,9 +294,11 @@ unit llvmpara;
         paraloc:=paraloc^.next;
       until not assigned(paraloc);
       paraloc:=result.location;
-      if assigned(paraloc^.next) and
+      { ARM softfp uses integer registers even for Single. Keep the scalar
+        LLVM type on both sides; LLVM lowers it to the target calling ABI. }
+      if (assigned(paraloc^.next) {$ifdef arm}or (result.def.typ=floatdef){$endif}) and
          (result.def.typ in [orddef,enumdef,floatdef]) and
-         ((side=callerside) {$ifdef i386}or (side=calleeside){$endif}) then
+         ((side=callerside) {$if defined(i386) or defined(arm)}or (side=calleeside){$endif}) then
         begin
           if not(paraloc^.loc in [LOC_REGISTER,LOC_FPUREGISTER,LOC_MMREGISTER]) then
             internalerror(2019011901);

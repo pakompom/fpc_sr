@@ -156,10 +156,16 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
   after widening the register caused internal error 200306031 in Delphi-mode
   small sets (for example `set of 8..39`).
 
-- [LLVM assembler targets](compiler/llvm/agllvm.pas): enable Android ARM64.
+- [LLVM assembler targets](compiler/llvm/agllvm.pas): enable Android ARM32 and ARM64.
+  ARM32 preserves VFPv3-D16 settings across LTO.
+- [ARM softfp calls](compiler/llvm/llvmpara.pas): retain scalar LLVM types for
+  floating-point and 64-bit arguments and results.
 - [Android target](compiler/systems/i_android.pas): select LLVM's exception
   unwinding convention.
-- [Exception runtime](rtl/inc/psabieh.inc): link Android's NDK libunwind.
+- [Exception runtime](rtl/inc/psabieh.inc): link Android's NDK libunwind and
+  handle ARM EHABI type pointers and handler frames.
+- [ARM FPU initialization](rtl/arm/arm.inc): clear pending status before
+  enabling exception traps.
 - [Unwind tables](compiler/cfidwarf.pas): let LLVM generate frame information
   for its final machine code.
 - [Android linker](compiler/systems/t_android.pas): use a section present in

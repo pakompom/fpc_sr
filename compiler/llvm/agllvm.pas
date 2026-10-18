@@ -1151,6 +1151,13 @@ implementation
           if is_definition and (archfeatures[current_settings.cputype]<>'') then
             writer.AsmWrite(' "target-features"="'+archfeatures[current_settings.cputype]+'"');
 {$endif aarch64}
+{$ifdef arm}
+          { Clang's -mfpu option is not retained when assembling LTO bitcode.
+            Preserve the D16 baseline instead of inheriting Android's NEON
+            default at link time. Declarations must not override the callee. }
+          if is_definition and (current_settings.fputype=fpu_vfpv3_d16) then
+            writer.AsmWrite(' "target-features"="+fp64,+vfp2,+vfp2sp,+vfp3d16,+vfp3d16sp,-d32,-neon,-vfp3,-vfp3sp,-vfp4,-vfp4d16,-vfp4d16sp,-vfp4sp,-fp-armv8,-fp-armv8d16,-fp-armv8d16sp,-fp-armv8sp,-fp16,-fp16fml,-fullfp16"');
+{$endif arm}
 {$ifdef wasm32}
           if is_definition then
             begin
@@ -2005,7 +2012,7 @@ implementation
           idtxt  : 'CLANG-LLVM';
           asmbin : 'clang';
           asmcmd: '-x ir $OPT -target $TRIPLET -c -o $OBJ $ASM $EXTRAOPT';
-          supported_targets : [system_i386_win32,system_wasm32_wasip1,system_wasm32_wasip1threads,system_x86_64_win64,system_x86_64_linux,system_aarch64_linux,system_arm_linux,system_x86_64_openbsd,system_x86_64_freebsd,system_aarch64_android,system_aarch64_switch];
+          supported_targets : [system_i386_win32,system_wasm32_wasip1,system_wasm32_wasip1threads,system_x86_64_win64,system_x86_64_linux,system_aarch64_linux,system_arm_linux,system_arm_android,system_x86_64_openbsd,system_x86_64_freebsd,system_aarch64_android,system_aarch64_switch];
           flags : [af_smartlink_sections,af_llvm];
           labelprefix : '.L';
           labelmaxlen : -1;

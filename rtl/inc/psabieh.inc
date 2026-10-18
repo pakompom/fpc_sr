@@ -448,7 +448,7 @@ function FPC_psabieh_Unwind_decode_target2(ptr: PtrUInt {_Unwind_Word}):  PtrUIn
     // Zero values are always NULL.
     if result<>0 then
       begin
-{$if defined(linux) or defined(netbsd)}
+{$if defined(linux) or defined(android) or defined(netbsd)}
         // Pc-relative indirect.
         inc(result,ptr);
         result:=PPtrUint(result)^;
@@ -770,7 +770,7 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
       FPC_US_UNWIND_FRAME_STARTING:
         begin
           actions:=FPC_UA_CLEANUP_PHASE;
-          if ((state and FPC_US_FORCE_UNWIND)<>0) and
+          if ((state and FPC_US_FORCE_UNWIND)=0) and
              (libunwind_exception^.barrier_cache.sp=_Unwind_GetGR(context,13)) then
             actions:=actions or FPC_UA_HANDLER_FRAME;
         end;

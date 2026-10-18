@@ -39,7 +39,8 @@ unit i_android;
             flags        : [tf_needs_symbol_size,tf_needs_symbol_type,tf_files_case_sensitive,
                             tf_requires_proper_alignment, tf_safecall_exceptions,
                             tf_pic_uses_got, tf_pic_default,
-                            tf_smartlink_sections,tf_has_winlike_resources,tf_supports_hidden_symbols];
+                            tf_smartlink_sections,tf_has_winlike_resources,tf_supports_hidden_symbols
+                            {$ifdef llvm},tf_use_psabieh{$endif}];
             cpu          : cpu_arm;
             unit_env     : 'ANDROIDUNITS';
             extradefines : 'UNIX;HASUNIX;CPUARMEL';

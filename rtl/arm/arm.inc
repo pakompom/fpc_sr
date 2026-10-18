@@ -180,6 +180,8 @@ begin
     and  r0,r0,#0xffffff20
     // mask exception flags
     and  r0,r0,#0xffff40ff
+    // Clear pending status before enabling exception traps.
+    fmxr fpscr,r0
 {$ifndef darwin}
     // Floating point exceptions cause kernel panics on iPhoneOS 2.2.1...
 

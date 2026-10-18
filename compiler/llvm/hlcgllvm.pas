@@ -1939,13 +1939,25 @@ implementation
 
   procedure thlcgllvm.a_loadmm_intreg_reg(list: TAsmList; fromsize, tosize: tdef; intreg, mmreg: tregister; shuffle: pmmshuffle);
     begin
-      internalerror(2013060222);
+      { Soft-float ABIs return floating-point values in integer registers.
+        LLVM still represents those values with their floating-point type. }
+      if (fromsize.typ=floatdef) and (tosize.typ=floatdef) then
+        a_loadfpu_reg_reg(list,fromsize,tosize,intreg,mmreg)
+      else if fromsize.size=tosize.size then
+        list.concat(taillvm.op_reg_size_reg_size(la_bitcast,mmreg,fromsize,intreg,tosize))
+      else
+        internalerror(2013060222);
     end;
 
 
   procedure thlcgllvm.a_loadmm_reg_intreg(list: TAsmList; fromsize, tosize: tdef; mmreg, intreg: tregister; shuffle: pmmshuffle);
     begin
-      internalerror(2013060223);
+      if (fromsize.typ=floatdef) and (tosize.typ=floatdef) then
+        a_loadfpu_reg_reg(list,fromsize,tosize,mmreg,intreg)
+      else if fromsize.size=tosize.size then
+        list.concat(taillvm.op_reg_size_reg_size(la_bitcast,intreg,fromsize,mmreg,tosize))
+      else
+        internalerror(2013060223);
     end;
 
 

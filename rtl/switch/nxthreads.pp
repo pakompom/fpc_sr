@@ -206,9 +206,13 @@ begin
 end;
 function RelocateThreadVar(Offset: DWord): Pointer;
 begin
-  if TLSGet = nil then
+  Result := TLSGet;
+  if Result = nil then
+  begin
     EnsureNxThread;
-  Result := PByte(TLSGet) + Offset;
+    Result := TLSGet;
+  end;
+  Result := PByte(Result) + Offset;
 end;
 function BasicCreate(
     Attributes: Pointer;

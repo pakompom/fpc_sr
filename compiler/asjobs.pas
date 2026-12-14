@@ -244,6 +244,7 @@ procedure QueueAssembler(const source, objectname, ppuname: ansistring;
   const commands: TAssemblerCommands; keep_source: boolean);
 var
   job: TAssemblerJob;
+  i: longint;
 begin
   while PollJobs>=assemblerjobs do
     Sleep(1);
@@ -251,6 +252,14 @@ begin
     exit;
   if not assigned(jobs) then
     jobs:=TFPObjectList.Create(true);
+  { PollJobs can be called while a waiter holds a job reference. Reclaim
+    finished jobs here, keeping any PPU still awaiting publication. }
+  for i:=jobs.count-1 downto 0 do
+    begin
+      job:=TAssemblerJob(jobs[i]);
+      if job.completed and (job.temporaryppu='') then
+        jobs.delete(i);
+    end;
   job:=TAssemblerJob.Create;
   jobs.Add(job);
   job.source:=source;

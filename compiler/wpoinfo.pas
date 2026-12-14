@@ -39,6 +39,8 @@ type
     fcreatedobjtypesderefs: tderefarray;
     fcreatedclassrefobjtypesderefs: tderefarray;
     fmaybecreatedbyclassrefdeftypesderefs: tderefarray;
+    { Assigned after buildderef or a full ppuload. Source modules must
+      re-resolve this data even when WPO feedback generation is disabled. }
     fcalledvmtentriestemplist: tfpobjectlist;
    { devirtualisation information -- end }
 
@@ -51,9 +53,7 @@ type
     constructor ppuload(ppufile:tcompilerppufile);
 
     procedure deref;
-    procedure derefimpl;
     procedure buildderef;
-    procedure buildderefimpl;
   end;
 
 
@@ -201,24 +201,12 @@ implementation
     end;
 
 
-  procedure tunitwpoinfo.buildderefimpl;
-    var
-      i: longint;
-    begin
-      for i:=0 to fcalledvmtentriestemplist.count-1 do
-        begin
-          tcalledvmtentries(fcalledvmtentriestemplist[i]).buildderefimpl;
-        end;
-    end;
-
-
   procedure tunitwpoinfo.deref;
     var
       i: longint;
 
     begin
-      if (init_settings.genwpoptimizerswitches=[]) or
-         not assigned(fcalledvmtentriestemplist) then
+      if not assigned(fcalledvmtentriestemplist) then
         exit;
 
       { don't free deref arrays immediately after use, as the types may need
@@ -247,21 +235,6 @@ implementation
               fcalledvmtentries.add(tobjectdef(objdef).vmt_mangledname,
                 fcalledvmtentriestemplist[i]);
             end;
-        end;
-    end;
-
-
-  procedure tunitwpoinfo.derefimpl;
-    var
-      i: longint;
-    begin
-      if (init_settings.genwpoptimizerswitches=[]) or
-         not assigned(fcalledvmtentriestemplist) then
-        exit;
-
-      for i:=0 to fcalledvmtentriestemplist.count-1 do
-        begin
-          tcalledvmtentries(fcalledvmtentriestemplist[i]).derefimpl;
         end;
     end;
 

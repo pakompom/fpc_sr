@@ -246,10 +246,7 @@ var
         if (state=ms_compiling_waitimpl) and assigned(asmdata) then
           TAsmData(asmdata).derefimpl;
         if assigned(wpoinfo) then
-          begin
-            tunitwpoinfo(wpoinfo).deref;
-            tunitwpoinfo(wpoinfo).derefimpl;
-          end;
+          tunitwpoinfo(wpoinfo).deref;
 
         { all dependent units were already flagged recursively for reload }
         defsgeneration:=currentdefgeneration;
@@ -1804,8 +1801,10 @@ var
              position in derefdata is not necessarily at the end }
             derefdata.seek(derefdata.size);
          tstoredsymtable(globalsymtable).buildderefimpl;
-         tunitwpoinfo(wpoinfo).buildderef;
-         tunitwpoinfo(wpoinfo).buildderefimpl;
+         { Units waiting for circular dependencies already saved these
+           references after computing their final CRC. }
+         if not crc_final then
+           tunitwpoinfo(wpoinfo).buildderef;
 
          if assigned(globalmacrosymtable) and (globalmacrosymtable.SymList.count > 0) then
             begin
@@ -2031,6 +2030,10 @@ var
            the interface CRC pass, which resets the module's dereference data. }
          if in_interface and assigned(asmdata) then
            TAsmData(asmdata).buildderefimpl;
+         { While waiting for final CRCs, the recorded classes and VMT
+           entries may be replaced by a dependency recompile. }
+         if not in_interface then
+           tunitwpoinfo(wpoinfo).buildderef;
       end;
 
     function tppumodule.dependent_module_has_our_crc: boolean;
@@ -2205,7 +2208,6 @@ var
         { read whole program optimisation-related information }
         wpoinfo:=tunitwpoinfo.ppuload(ppufile);
         tunitwpoinfo(wpoinfo).deref;
-        tunitwpoinfo(wpoinfo).derefimpl;
 
         remove_all_waitsforthisunit;
 

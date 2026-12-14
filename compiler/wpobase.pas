@@ -125,9 +125,7 @@ type
     procedure ppuwrite(ppufile: tcompilerppufile);
 
     procedure buildderef;
-    procedure buildderefimpl;
     procedure deref;
-    procedure derefimpl;
 
     property objdef: tdef read fobjdef write fobjdef;
     property objdefderef: tderef read fobjdefderef write fobjdefderef;
@@ -849,19 +847,10 @@ implementation
     end;
 
 
-  procedure tcalledvmtentries.buildderefimpl;
-    begin
-    end;
-
-
   procedure tcalledvmtentries.deref;
     begin
       objdef:=tdef(objdefderef.resolve);
     end;
 
-
-  procedure tcalledvmtentries.derefimpl;
-    begin
-    end;
 
 end.

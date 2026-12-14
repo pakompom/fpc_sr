@@ -1146,42 +1146,69 @@ implementation
           startfield: tfieldvarsym;
           uniondi: tai_llvmspecialisedmetadatanode;
           variantfieldlist: tai_llvmunnamedmetadatanode;
-          curvariantstructfieldlist: tai_llvmunnamedmetadatanode;
         end;
         pvariantinfo = ^tvariantinfo;
-
-      function bitoffsetfromvariantstart(field: tfieldvarsym; variantinfolist: tfplist; totalbitsize: qword): qword;
-        var
-          variantstartfield: tfieldvarsym;
-        begin
-          if not assigned(variantinfolist) then
-            begin
-              result:=field.bitoffset;
-              exit;
-            end;
-          result:=0;
-          if vo_is_first_field in field.varoptions then
-            exit;
-          variantstartfield:=pvariantinfo(variantinfolist[variantinfolist.count-1])^.startfield;
-          { variant fields always start on a byte boundary, so no need for
-            rounding/truncating }
-          result:=field.bitoffset-variantstartfield.bitoffset;
-        end;
 
       var
         variantinfolist: tfplist;
         variantinfo: pvariantinfo;
         recst: tabstractrecordsymtable;
-        scope,
-        fielddi,
-        uniondi,
-        structdi: tai_llvmspecialisedmetadatanode;
+        scope, fielddi: tai_llvmspecialisedmetadatanode;
         fieldlist: tai_llvmunnamedmetadatanode;
         i, varindex: longint;
         field: tfieldvarsym;
-        bitoffset: asizeuint;
+        bitoffset: qword;
         bpackedrecst,
         classorobject: boolean;
+
+      function fieldbitoffset(f: tfieldvarsym): qword;
+        begin
+          { Convert to bits after widening, also for 32-bit targets. }
+          result:=f.fieldoffset;
+          if not bpackedrecst then
+            result:=result*8;
+        end;
+
+      function relativebitoffset: qword;
+        begin
+          result:=fieldbitoffset(field);
+          if assigned(variantinfolist) and (variantinfolist.count>0) then
+            dec(result,fieldbitoffset(pvariantinfo(variantinfolist[variantinfolist.count-1])^.startfield));
+        end;
+
+      procedure beginvariantpart(const tag: string);
+        var
+          part, member: tai_llvmspecialisedmetadatanode;
+          offset, bitsize: qword;
+        begin
+          { A union and each multi-field alternative must be members of
+            their enclosing type. A bare composite is omitted from DWARF. }
+          offset:=relativebitoffset;
+          bitsize:=cappedsize-min(fieldbitoffset(field),cappedsize);
+          part:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DICompositeType);
+          part.addenum('tag',tag);
+          part.addmetadatarefto('scope',scope);
+          try_add_file_metaref(part,field.fileinfo,false);
+          part.addqword('size',bitsize);
+          list.concat(part);
+
+          member:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DIDerivedType);
+          member.addenum('tag','DW_TAG_member');
+          member.addmetadatarefto('scope',scope);
+          try_add_file_metaref(member,field.fileinfo,false);
+          member.addmetadatarefto('baseType',part);
+          member.addqword('size',bitsize);
+          if offset<>0 then
+            member.addqword('offset',offset);
+          list.concat(member);
+          fieldlist.addvalue(llvm_getmetadatareftypedconst(member));
+
+          scope:=part;
+          fieldlist:=tai_llvmunnamedmetadatanode.create;
+          list.concat(fieldlist);
+          scope.addmetadatarefto('elements',fieldlist);
+        end;
+
       begin
         recst:=tabstractrecordsymtable(def.symtable);
         bpackedrecst:=recst.fieldalignment=bit_alignment;
@@ -1214,43 +1241,12 @@ implementation
                    (pvariantinfo(variantinfolist[varindex])^.startfield.fieldoffset<field.fieldoffset) then
                   begin
                     { more deeply nested variant }
-                    uniondi:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DICompositeType);
-
-                    fielddi:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DIDerivedType);
-                    fielddi.addenum('tag','DW_TAG_member');
-                    fielddi.addmetadatarefto('scope',scope);
-                    try_add_file_metaref(fielddi,field.fileinfo,false);
-                    fielddi.addmetadatarefto('baseType',uniondi);
-                    fielddi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
-                    bitoffset:=bitoffsetfromvariantstart(field,variantinfolist,cappedsize);
-                    if bitoffset<>0 then
-                      fielddi.addqword('offset',bitoffset);
-                    list.concat(fielddi);
-                    fieldlist.addvalue(llvm_getmetadatareftypedconst(fielddi));
-
-                    list.concat(uniondi);
-                    uniondi.addenum('tag','DW_TAG_union_type');
-                    uniondi.addmetadatarefto('scope',scope);
-                    try_add_file_metaref(uniondi,field.fileinfo,false);
-                    { the size of this variant part is the total size of the
-                      record minus the start of this field; not 100% correct
-                      in case of multiple parallel nested variants, but not
-                      really important since it's all padding anyway }
-                    uniondi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
-                    fieldlist:=tai_llvmunnamedmetadatanode.create;
-                    list.concat(fieldlist);
-                    uniondi.addmetadatarefto('elements',fieldlist);
-
-                    scope:=uniondi;
-
+                    beginvariantpart('DW_TAG_union_type');
                     new(variantinfo);
                     variantinfo^.startfield:=field;
-                    variantinfo^.uniondi:=uniondi;
+                    variantinfo^.uniondi:=scope;
                     variantinfo^.variantfieldlist:=fieldlist;
-                    variantinfo^.curvariantstructfieldlist:=nil;
-
                     variantinfolist.Add(variantinfo);
-                    inc(varindex);
                   end
                 else
                   begin
@@ -1267,10 +1263,6 @@ implementation
                     if variantinfo^.startfield.fieldoffset<>field.fieldoffset then
                       internalerror(2022060611);
 
-                    { a variant part is always the last part -> end of previous
-                      struct, if any}
-                    variantinfo^.curvariantstructfieldlist:=nil;
-
                     fieldlist:=variantinfo^.variantfieldlist;
                     scope:=variantinfo^.uniondi;
 
@@ -1278,27 +1270,8 @@ implementation
                     variantinfolist.count:=varindex+1;
                   end;
 
-                if not variantfieldstartsnewstruct(field,recst,i) then
-                  begin
-                    variantinfo^.curvariantstructfieldlist:=nil;
-                    fieldlist:=variantinfo^.variantfieldlist;
-                    scope:=variantinfo^.uniondi;
-                  end
-                else
-                  begin
-                    structdi:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DICompositeType);
-                    list.concat(structdi);
-                    structdi.addenum('tag','DW_TAG_structure_type');
-                    structdi.addmetadatarefto('scope',variantinfo^.uniondi);
-                    structdi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
-                    variantinfo^.curvariantstructfieldlist:=tai_llvmunnamedmetadatanode.create;
-                    list.concat(variantinfo^.curvariantstructfieldlist);
-                    structdi.addmetadatarefto('elements',variantinfo^.curvariantstructfieldlist);
-                    fieldlist.addvalue(llvm_getmetadatareftypedconst(structdi));
-
-                    fieldlist:=variantinfo^.curvariantstructfieldlist;
-                    scope:=structdi;
-                  end;
+                if variantfieldstartsnewstruct(field,recst,i) then
+                  beginvariantpart('DW_TAG_structure_type');
               end;
 
             fielddi:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DIDerivedType);
@@ -1318,7 +1291,7 @@ implementation
               fielddi.addqword('size',field.getpackedbitsize)
             else
               fielddi.addqword('size',min(qword(field.getsize)*8,cappedsize));
-            bitoffset:=bitoffsetfromvariantstart(field,variantinfolist,cappedsize);
+            bitoffset:=relativebitoffset;
             if bitoffset<>0 then
               fielddi.addqword('offset',bitoffset);
             { currently only vmt }

@@ -5572,6 +5572,16 @@ begin
   end;
 {$endif aarch64}
 
+{$if defined(wasm32) and defined(llvm)}
+  { Emscripten aligns fp128 to 64 bits. Select the host ABI once for
+    all units, before parsing any source-level conditional directives. }
+  if defined_macro('FPC_WASM_EMSCRIPTEN') then
+    begin
+      include(target_info.flags,tf_wasm_emscripten);
+      target_info.llvmdatalayout:='e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-f128:64-n32:64-S128-ni:1:10:20';
+    end;
+{$endif}
+
 {$if defined(riscv32) or defined(riscv64)}
   { RISC-V defaults }
   case target_info.abi of

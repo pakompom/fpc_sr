@@ -189,7 +189,9 @@ interface
             tf_wasm_threads,
             { the internal linker produces correct output when the target
               endianness differs from the host's }
-            tf_supports_cross_endian_internal_linker
+            tf_supports_cross_endian_internal_linker,
+            { use the Emscripten ABI for LLVM IR and assembly }
+            tf_wasm_emscripten
        );
        psysteminfo = ^tsysteminfo;
        { using packed causes bus errors on processors which require alignment }

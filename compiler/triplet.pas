@@ -79,7 +79,12 @@ uses
       else if target_info.system in [system_i386_haiku] then
         result:=result+'-unknown-haiku'
       else if target_info.system in [system_wasm32_wasip1,system_wasm32_wasip1threads] then
-        result:=result+'-unknown-wasi'
+        begin
+          if tf_wasm_emscripten in target_info.flags then
+            result:=result+'-unknown-emscripten'
+          else
+            result:=result+'-unknown-wasi';
+        end
       else if target_info.system=system_aarch64_switch then
         result:=result+'-unknown-none-elf'
       else if target_info.system in systems_embedded then

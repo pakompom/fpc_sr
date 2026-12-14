@@ -521,9 +521,23 @@ unit cpupara;
                         end;
                       if nextintreg<=RS_R3 then
                         begin
-                          paradeftointparaloc(paradef,paracgsize,paraloc^.def,paraloc^.size);
                           paraloc^.loc:=LOC_REGISTER;
                           paraloc^.register:=newreg(R_INTREGISTER,nextintreg,R_SUBWHOLE);
+{$ifdef llvm}
+                          { AAPCS passes doubleword-aligned C records in even
+                            register pairs. Two i32 arguments lose the gap
+                            before an aligned pair when LLVM assigns them. }
+                          if (target_info.abi=abi_eabi) and (p.proccalloption=pocall_cdecl) and
+                             (paradef.typ=recorddef) and (paradef.alignment=8) and
+                             (trecordsymtable(trecorddef(paradef).symtable).usefieldalignment=C_alignment) then
+                            begin
+                              paraloc^.size:=OS_64;
+                              paraloc^.def:=u64inttype;
+                              inc(nextintreg);
+                            end
+                          else
+{$endif}
+                            paradeftointparaloc(paradef,paracgsize,paraloc^.def,paraloc^.size);
                           inc(nextintreg);
                         end
                       else

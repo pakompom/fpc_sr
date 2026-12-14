@@ -73,6 +73,16 @@ begin
   Result := Selected;
 end;
 
+function Updated(Seed: Integer): TIntRef;
+var
+  State: Integer;
+begin
+  State := Seed;
+  Result := function(Delta: Integer): Integer
+            begin Result := State + Delta; end;
+  State := State + 10;
+end;
+
 function ClobberStack(Value: PtrUInt): PtrUInt;
 var
   Buffer: array[0..2047] of PtrUInt;
@@ -103,6 +113,7 @@ end;
 var
   Kind: Integer;
 begin
+  if Updated(100)(1) <> 111 then Halt(8);
   for Kind := 1 to 3 do
   begin
     RunOne(Kind);

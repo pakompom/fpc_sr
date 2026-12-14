@@ -55,7 +55,7 @@ implementation
     pass_1,
     nobj,ncal,nmem,nld,nutils,
     ngenutil,
-    symbase,symsym,symtable,defutil,defcmp,
+    symbase,symsym,symtable,symcreat,defutil,defcmp,
     htypechk,
     pparautl,psub;
 
@@ -675,6 +675,18 @@ implementation
                       { ensure that the outer capturer isn't put into a register anymore }
                       tabstractvarsym(sym).different_scope:=true;
                       tabstractvarsym(sym).varregable:=vr_none;
+{$ifdef cpuhighleveltarget}
+                      { attach_outer_capturer reads both locals in the nested
+                        routine's prologue. By then its parent has already
+                        emitted code, so reserve both frame slots now. }
+                      if (sym.typ=localvarsym) and not (df_generic in curpd.defoptions) then
+                        begin
+                          if not assigned(curpd.parentfpstruct) then
+                            build_parentfpstruct(curpd);
+                          maybe_add_sym_to_parentfpstruct(curpd,sym,tabstractvarsym(sym).vardef,false);
+                          maybe_add_sym_to_parentfpstruct(curpd,get_capturer_alive(curpd),interface_iunknown,false);
+                        end;
+{$endif cpuhighleveltarget}
                     end
                   else
                     begin
@@ -1559,17 +1571,13 @@ implementation
                   continue;
                 old_filepos:=current_filepos;
                 current_filepos:=n.fileinfo;
-                loadprocvar:=nf_load_procvar in n.flags;
-                accessflags:=n.flags*[nf_modify,nf_write,nf_address_taken];
+                accessflags:=n.flags*[nf_load_procvar,nf_write,nf_modify,nf_address_taken];
                 n.free;
                 n:=csubscriptnode.create(mapping^.newsym,mapping^.selfnode.getcopy);
-                if loadprocvar then
-                  include(n.flags,nf_load_procvar);
                 if (mapping^.oldsym.typ=paravarsym) and
                     (vo_is_self in tparavarsym(mapping^.oldsym).varoptions) and
                     not is_implicit_pointer_object_type(tparavarsym(mapping^.oldsym).vardef) then
                   n:=cderefnode.create(n);
-                { inherit modification information, this is needed by the dfa/cse }
                 n.flags:=n.flags+accessflags;
                 typecheckpass(n);
                 current_filepos:=old_filepos;

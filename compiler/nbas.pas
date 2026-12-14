@@ -663,10 +663,10 @@ implementation
            Further, it might not be the user code entry
         }
         if (left.nodetype = blockn) and
-           ((left.flags*[nf_block_with_exit,nf_usercode_entry]=[]) or
-            ((left.flags*[nf_block_with_exit,nf_usercode_entry]=[nf_block_with_exit]) and not has_node_of_type(left, [exitn]))) and
            assigned(tblocknode(left).left) and
-           not assigned(tstatementnode(tblocknode(left).left).right) then
+           not assigned(tstatementnode(tblocknode(left).left).right) and
+           not(nf_usercode_entry in left.flags) and
+           (not(nf_block_with_exit in left.flags) or not has_node_of_type(left, [exitn])) then
           begin
             result:=tblocknode(left).left;
             tstatementnode(result).right:=right;

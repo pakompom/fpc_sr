@@ -46,10 +46,9 @@ unit optdfa;
 
         procedure createdfainfo(node : tnode);
         procedure redodfainfo(node : tnode);
+        procedure CheckAndWarn(code,nodetosearch : tnode);
         destructor destroy;override;
       end;
-
-    procedure CheckAndWarn(code : tnode;nodetosearch : tnode);
 
   implementation
 
@@ -790,6 +789,7 @@ unit optdfa;
       { helper structure to be able to pass more than one variable to the iterator function }
       TSearchNodeInfo = record
         nodetosearch : tnode;
+        warnsymbol : boolean;
         { this contains a list of all file locations where a warning was thrown already,
           the same location might appear multiple times because nodes might have been copied }
         warnedfilelocs : array of tfileposinfo;
@@ -823,29 +823,6 @@ unit optdfa;
         end;
 
 
-      { Checks if the symbol is a candidate for a warning.
-        Emit warning/note for living locals, result and parameters, but only about the current
-        symtables }
-      function SymbolCandidateForWarningOrHint(sym : tabstractnormalvarsym) : Boolean;
-        begin
-          Result:=(((sym.owner=current_procinfo.procdef.localst) and
-                    (current_procinfo.procdef.localst.symtablelevel=sym.owner.symtablelevel)
-                   ) or
-                   ((sym.owner=current_procinfo.procdef.parast) and
-                    (sym.typ=paravarsym) and
-                    (current_procinfo.procdef.parast.symtablelevel=sym.owner.symtablelevel) and
-                    { all parameters except out parameters are initialized by the caller }
-                    (tparavarsym(sym).varspez=vs_out)
-                   ) or
-                   ((vo_is_funcret in sym.varoptions) and
-                    (current_procinfo.procdef.parast.symtablelevel=sym.owner.symtablelevel)
-                   )
-                  ) and
-                  not(vo_is_external in sym.varoptions) and
-                  not sym.inparentfpstruct and
-                  not(vo_is_internal in sym.varoptions);
-        end;
-
       var
         varsym : tabstractnormalvarsym;
         methodpointer,
@@ -863,7 +840,7 @@ unit optdfa;
                   while assigned(hpt) and (hpt.nodetype in [subscriptn,vecn,typeconvn]) do
                     hpt:=tunarynode(hpt).left;
                   if assigned(hpt) and (hpt.nodetype=loadn) and not(WarnedForLocation(hpt.fileinfo)) and
-                    SymbolCandidateForWarningOrHint(tabstractnormalvarsym(tloadnode(hpt).symtableentry)) and
+                    PSearchNodeInfo(arg)^.warnsymbol and
                     PSearchNodeInfo(arg)^.nodetosearch.isequal(hpt) then
                     begin
                       { a var parameter which is only written, e.g. the destination of an assignment passed
@@ -941,7 +918,7 @@ unit optdfa;
                 begin
                   varsym:=tabstractnormalvarsym(tloadnode(n).symtableentry);
 
-                  if assigned(varsym.owner) and SymbolCandidateForWarningOrHint(varsym) then
+                  if PSearchNodeInfo(arg)^.warnsymbol then
                     begin
                       if (vo_is_funcret in varsym.varoptions) and not(WarnedForLocation(n.fileinfo)) then
                         begin
@@ -980,10 +957,11 @@ unit optdfa;
       end;
 
 
-    procedure CheckAndWarn(code : tnode;nodetosearch : tnode);
+    procedure TDFABuilder.CheckAndWarn(code,nodetosearch : tnode);
 
       var
         SearchNodeInfo : TSearchNodeInfo;
+        sym : tabstractnormalvarsym;
         visited: TFPList;
         i: longint;
 
@@ -1172,6 +1150,30 @@ unit optdfa;
         end;
 
       begin
+        if (nodetosearch.nodetype<>loadn) or
+           not(tloadnode(nodetosearch).symtableentry.typ in [localvarsym,paravarsym,staticvarsym]) then
+          exit;
+        sym:=tabstractnormalvarsym(tloadnode(nodetosearch).symtableentry);
+        { Skip initialized hidden parameters and var parameters other than the result. }
+        if (sym.typ=paravarsym) and
+           (((sym.varspez=vs_var) and not(vo_is_funcret in sym.varoptions)) or
+            ((sym.varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[])) then
+          exit;
+
+        { Equal loads refer to the same symbol. Check its eligibility once,
+          before walking the control-flow graph for an uninitialized read. }
+        SearchNodeInfo.warnsymbol:=assigned(sym.owner) and
+          ((sym.owner=current_procinfo.procdef.localst) or
+           ((sym.owner=current_procinfo.procdef.parast) and (sym.typ=paravarsym) and (sym.varspez=vs_out)) or
+           ((vo_is_funcret in sym.varoptions) and
+            (current_procinfo.procdef.parast.symtablelevel=sym.owner.symtablelevel))) and
+          not(vo_is_external in sym.varoptions) and
+          not sym.inparentfpstruct and
+          not(vo_is_internal in sym.varoptions);
+        { An Exit can use the synthetic result implicitly even if the symbol
+          itself is not eligible for a warning, e.g. after capture. }
+        if not SearchNodeInfo.warnsymbol and (nodetosearch<>resultnode) then
+          exit;
         SearchNodeInfo.nodetosearch:=nodetosearch;
         { Clear just the marks set by this search. A full walk for every
           live variable can dominate large routines. }

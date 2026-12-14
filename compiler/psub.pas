@@ -1281,23 +1281,10 @@ implementation
                  begin
                    n:=tnode(dfabuilder.nodemap[i]);
                    if i in UserCode.optinfo^.life then
-                     begin
-                       { do not warn for certain parameters: }
-                       if not((n.nodetype=loadn) and (tloadnode(n).symtableentry.typ=paravarsym) and
-                         { do not warn about parameters passed by var }
-                         (((tparavarsym(tloadnode(n).symtableentry).varspez=vs_var) and
-                         { function result is passed by var but it must be initialized }
-                         not(vo_is_funcret in tparavarsym(tloadnode(n).symtableentry).varoptions)) or
-                         { do not warn about initialized hidden parameters }
-                         ((tparavarsym(tloadnode(n).symtableentry).varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[]))) then
-                         CheckAndWarn(UserCode,n);
-                     end
-                   else
-                     begin
-                       if (n.nodetype=loadn) and
-                         (tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym]) then
-                         tabstractnormalvarsym(tloadnode(n).symtableentry).noregvarinitneeded:=true
-                     end;
+                     dfabuilder.CheckAndWarn(UserCode,n)
+                   else if (n.nodetype=loadn) and
+                           (tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym]) then
+                     tabstractnormalvarsym(tloadnode(n).symtableentry).noregvarinitneeded:=true;
                  end;
              end;
 

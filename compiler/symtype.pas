@@ -538,8 +538,12 @@ implementation
           temporary) exceptionsymtable is freed }
         if origowner.symtabletype=exceptsymtable then
           internalerror(2015111701)
-        else if origowner.symtabletype=localsymtable then
+        else if (origowner.symtabletype=localsymtable) and
+                (origowner.moduleid=current_module.moduleid) then
           result:=origowner
+        { An imported inline routine's locals already exist in its PPU.
+          Keep derived types in the caller, since the callee has no saved
+          references for them when its dependencies are reloaded. }
         else if assigned(current_module.localsymtable) then
           result:=current_module.localsymtable
         else

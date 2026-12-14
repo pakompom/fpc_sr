@@ -5002,16 +5002,16 @@ implementation
       procedure expand(var p: tnode); forward;
 
       procedure expand_arguments(var list: tsourceargs);
-        var a,b: longint; laterprefix: boolean;
+        var a,lastprefix: longint;
         begin
+          { Only arguments before the last inline prefix need early capture. }
+          lastprefix:=high(list);
+          while (lastprefix>0) and not delphi_has_inline_prefix(list[lastprefix].value^) do
+            dec(lastprefix);
           for a:=0 to high(list) do
             begin
-              laterprefix:=false;
-              for b:=a+1 to high(list) do
-                if delphi_has_inline_prefix(list[b].value^) then
-                  begin laterprefix:=true; break; end;
               expand(list[a].value^);
-              if laterprefix and delphi_prefix_capturable(list[a].value^) then
+              if (a<lastprefix) and delphi_prefix_capturable(list[a].value^) then
                 capture(list[a].value^,reference_parameter(list[a].para));
             end;
         end;

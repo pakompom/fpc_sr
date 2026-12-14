@@ -617,15 +617,25 @@ implementation
 
   var
     i,paraindex: longint;
+{$ifdef i386}
+    order: tllvmparaorder;
+{$endif i386}
     href: treference;
     callpara: pllvmcallpara;
     paraloc: pcgparalocation;
     firstparaloc: boolean;
   begin
     callparas:=tfplist.Create;
+{$ifdef i386}
+    llvmparaorder(pd,callerside,order);
+{$endif i386}
     for i:=0 to high(paras) do
       begin
-        paraindex:=llvmparaindex(pd,i,callerside);
+        paraindex:=i;
+{$ifdef i386}
+        if i<length(order) then
+          paraindex:=order[i];
+{$endif i386}
         { skip parameters without data }
         if paras[paraindex]^.isempty then
           continue;

@@ -114,8 +114,11 @@ interface
 
     function llvmfloatintrinsicsuffix(def: tfloatdef): TIDString;
 
-    { Map LLVM argument positions to Pascal parameter positions. }
-    function llvmparaindex(pd: tabstractprocdef; index: longint; side: tcallercallee): longint;
+{$ifdef i386}
+    type
+      tllvmparaorder = array of longint;
+    procedure llvmparaorder(pd: tabstractprocdef; side: tcallercallee; out order: tllvmparaorder);
+{$endif i386}
     function llvmparainreg(pd: tabstractprocdef; index: longint; side: tcallercallee): boolean;
 
 
@@ -287,49 +290,51 @@ implementation
     end;
 
 
-  function llvmparaindex(pd: tabstractprocdef; index: longint; side: tcallercallee): longint;
 {$ifdef i386}
+  procedure llvmparaorder(pd: tabstractprocdef; side: tcallercallee; out order: tllvmparaorder);
+
+    function key(i: longint): aint;
+      var
+        loc: pcgparalocation;
+      begin
+        loc:=tparavarsym(pd.paras[i]).paraloc[side].location;
+        if assigned(loc) and (loc^.loc=LOC_REFERENCE) then
+          result:=loc^.reference.offset
+        else
+          result:=i-pd.paras.count;
+      end;
+
     var
-      i,rank,j: longint;
-      key,otherkey: aint;
-      loc: pcgparalocation;
-{$endif i386}
+      i,j: longint;
+      k: aint;
     begin
-      result:=index;
-{$ifdef i386}
-      if (index>=pd.paras.count) or
-         not(pd.proccalloption in [pocall_register,pocall_internproc,pocall_pascal]) then
+      order:=nil;
+      if not(pd.proccalloption in [pocall_register,pocall_internproc,pocall_pascal]) then
         exit;
-      { LLVM's x86 stdcall convention assigns inreg operands to EAX, EDX,
-        ECX, then stack operands from low to high addresses. Use the native
-        parameter manager's stack layout, including Pascal's reversed stack
-        order and hidden parameters, for both definitions and calls. }
-      for i:=0 to pd.paras.count-1 do
+      { LLVM assigns inreg operands to EAX, EDX, ECX, then takes stack
+        operands in address order. Sort the fixed parameters stably once,
+        allocating a permutation only on the first inversion. }
+      for i:=1 to pd.paras.count-1 do
         begin
-          loc:=tparavarsym(pd.paras[i]).paraloc[side].location;
-          if not assigned(loc) or (loc^.loc<>LOC_REFERENCE) then
-            key:=-pd.paras.count+i
-          else
-            key:=loc^.reference.offset;
-          rank:=0;
-          for j:=0 to pd.paras.count-1 do
+          k:=key(i);
+          if not assigned(order) then
             begin
-              loc:=tparavarsym(pd.paras[j]).paraloc[side].location;
-              if not assigned(loc) or (loc^.loc<>LOC_REFERENCE) then
-                otherkey:=-pd.paras.count+j
-              else
-                otherkey:=loc^.reference.offset;
-              if (otherkey<key) or ((otherkey=key) and (j<i)) then
-                inc(rank);
+              if key(i-1)<=k then
+                continue;
+              setlength(order,pd.paras.count);
+              for j:=0 to i-1 do
+                order[j]:=j;
             end;
-          if rank=index then
+          j:=i;
+          while (j>0) and (key(order[j-1])>k) do
             begin
-              result:=i;
-              exit;
+              order[j]:=order[j-1];
+              dec(j);
             end;
+          order[j]:=i;
         end;
-{$endif i386}
     end;
+{$endif i386}
 
 
   function llvmmangledname(const s: TSymStr): TSymStr;
@@ -1061,6 +1066,9 @@ implementation
         callingconv: ansistring;
         usedef: tdef;
         paranr: longint;
+{$ifdef i386}
+        order: tllvmparaorder;
+{$endif i386}
         hp: tparavarsym;
         signext: tllvmvalueextension;
         useside: tcallercallee;
@@ -1113,9 +1121,17 @@ implementation
         encodedstr:=encodedstr+'(';
         { parameters }
         first:=true;
+{$ifdef i386}
+        llvmparaorder(def,useside,order);
+{$endif i386}
         for paranr:=0 to def.paras.count-1 do
           begin
-            hp:=tparavarsym(def.paras[llvmparaindex(def,paranr,useside)]);
+{$ifdef i386}
+            if assigned(order) then
+              hp:=tparavarsym(def.paras[order[paranr]])
+            else
+{$endif i386}
+              hp:=tparavarsym(def.paras[paranr]);
             llvmaddencodedparaloctype(hp,def.proccalloption,pddecltype in [lpd_def],not(pddecltype in [lpd_procvar,lpd_alias]),first,encodedstr);
           end;
         if po_varargs in def.procoptions then

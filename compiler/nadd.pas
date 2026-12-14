@@ -1233,7 +1233,7 @@ const
         rvd,lvd : bestreal;
         ws1,ws2 : tcompilerwidestring;
         concatstrings : boolean;
-        operandsconverted : boolean;
+        operandsconverted, mixedscale : boolean;
         c1,c2   : array[0..1] of char;
         s1,s2,stmp   : pchar;
         l1,l2   : longint;
@@ -1317,14 +1317,15 @@ const
              lv:=get_int_value(left);
              rv:=get_int_value(right);
 
-             { Fix the currency scaling if, out of left and right, the
-               nf_is_currency flag is set, but not for both }
-             if (nf_is_currency in left.flags) and
-               not (nf_is_currency in right.flags) then
-               rv:=rv*10000
-             else if (nf_is_currency in right.flags) and
-               not (nf_is_currency in left.flags) then
-               lv:=lv*10000;
+             { A product with exactly one scaled operand already has the
+               correct scale. Multiplying by 10000 first can overflow even
+               when the final product fits. }
+             mixedscale:=(nf_is_currency in left.flags) xor (nf_is_currency in right.flags);
+             if mixedscale and not ((nodetype=muln) and is_currency(resultdef)) then
+               if nf_is_currency in left.flags then
+                 rv:=rv*10000
+               else
+                 lv:=lv*10000;
 
              { type checking already took care of multiplying      }
              { integer constants with pointeddef.size if necessary }
@@ -1388,6 +1389,10 @@ const
                muln :
                  begin
                    v:=lv*rv;
+                   { Preserve a catchable overflow at the inlined call. }
+                   if forinline and is_currency(resultdef) and
+                      (v.overflow or (v<low(int64)) or (v>high(int64))) then
+                     exit;
                    if v.overflow then
                      begin
                        message(parser_e_arithmetic_operation_overflow);
@@ -1400,7 +1405,8 @@ const
                          scalars}
                        if is_currency(resultdef) then
                          begin
-                           v:=v div 10000;
+                           if not mixedscale then
+                             v:=v div 10000;
 
                            if not (nf_is_currency in flags) then
                              { We have to remove both scalars in this case }

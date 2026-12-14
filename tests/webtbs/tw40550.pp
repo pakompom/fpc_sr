@@ -31,8 +31,10 @@ begin
 
     Dbl := 1.50125;
     Ccy1 := 1000000;
-    Dbl := (Dbl * Int64(Ccy1)) / 10000;
-    WriteLn('(Double) Dbl * Int64(Ccy1)) / 10000 = ', Dbl:6:0, ' expected 1_501_250 SameValue: ', SameValue(Dbl, Double(1501250)));
+    { Read the scaled storage directly. A numeric Int64 conversion can
+      already remove the Currency scale. }
+    Dbl := (Dbl * PInt64(@Ccy1)^) / 10000;
+    WriteLn('(Double) Dbl * raw Currency / 10000 = ', Dbl:6:0, ' expected 1_501_250 SameValue: ', SameValue(Dbl, Double(1501250)));
     if not SameValue(Dbl, Double(1501250)) then
       halt(4);
 

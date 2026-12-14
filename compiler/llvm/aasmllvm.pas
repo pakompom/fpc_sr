@@ -69,6 +69,7 @@ interface
         constructor op_reg_size_reg(op:tllvmop;dst:tregister;size:tdef;src:tregister);
         { e.g. dst = add size src1, src2 }
         constructor op_reg_size_reg_reg(op:tllvmop;dst:tregister;size:tdef;src1,src2:tregister);
+        constructor select_reg_const_reg(dst,cond:tregister;size:tdef;yes:int64;no:tregister);
         constructor atomicrmw_reg_size_reg_reg(dst: tregister; size: tdef; address,value: tregister; op: tllvmatomicop; ordering: tllvmatomicordering);
         constructor cmpxchg_reg_size_reg_reg_reg(dst: tregister; size: tdef; address,expected,value: tregister);
         constructor atomicstore_size_reg_reg(size: tdef; value,address: tregister);
@@ -1061,6 +1062,17 @@ implementation
         loaddef(1,size);
         loadreg(2,src1);
         loadreg(3,src2);
+      end;
+
+
+    constructor taillvm.select_reg_const_reg(dst,cond:tregister;size:tdef;yes:int64;no:tregister);
+      begin
+        op_reg_size_reg(la_select,dst,llvmbool1type,cond);
+        ops:=7;
+        loaddef(3,size);
+        loadconst(4,yes);
+        loaddef(5,size);
+        loadreg(6,no);
       end;
 
 

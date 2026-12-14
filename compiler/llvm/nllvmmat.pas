@@ -92,6 +92,26 @@ procedure tllvmmoddivnode.pass_generate_code;
         hlcg.g_call_system_proc(current_asmdata.CurrAsmList,'fpc_divbyzero',[],nil).resetiftemp;
         hlcg.a_label(current_asmdata.CurrAsmList,hl);
       end;
+    { Currency mod uses raw units. Both signs of one give zero,
+      but LLVM srem is undefined for MinInt and -1. }
+    if (op=la_srem) and is_currency(resultdef) then
+      begin
+        if right.location.loc=LOC_CONSTANT then
+          begin
+            if right.location.value=-1 then
+              right.location.value:=1;
+          end
+        else
+          begin
+            tmpovreg1:=hlcg.getintregister(current_asmdata.CurrAsmList,llvmbool1type);
+            tmpovreg2:=hlcg.getintregister(current_asmdata.CurrAsmList,resultdef);
+            current_asmdata.CurrAsmList.concat(taillvm.op_reg_cond_size_reg_const(
+              la_icmp,tmpovreg1,OC_EQ,resultdef,right.location.register,-1));
+            current_asmdata.CurrAsmList.concat(taillvm.select_reg_const_reg(
+              tmpovreg2,tmpovreg1,resultdef,1,right.location.register));
+            right.location.register:=tmpovreg2;
+          end;
+      end;
     if needs_signed_div_check then
       begin
         current_asmdata.getjumplabel(hl);

@@ -191,6 +191,7 @@ implementation
       begin
         { Delphi's 32-bit IDIV traps on MinInt/-1 even with Q-. }
         result:=is_signed(resultdef) and
+          not ((nodetype=modn) and is_currency(resultdef)) and
           ((cs_check_overflow in localswitches) or
            ((cs_delphi_integer32 in localswitches) and (resultdef.size=4))) and
           ((right.nodetype<>ordconstn) or (tordconstnode(right).value=-1));
@@ -200,30 +201,29 @@ implementation
     function tmoddivnode.simplify(forinline : boolean):tnode;
       var
         rv,lv : tconstexprint;
-        identity : int64;
         hp: tnode;
         statements: tstatementnode;
       begin
         result:=nil;
 
-        { with only one Currency operand, the other one is not scaled yet:
-          wait for the simplification after the type conversions, as a
-          modulo of Currency depends on the scaling }
-        if (nodetype=modn) and
-           (is_currency(left.resultdef)<>is_currency(right.resultdef)) then
-          exit;
-
-        if is_constintnode(right) then
+        if (right.nodetype=ordconstn) and
+           (is_integer(right.resultdef) or is_currency(right.resultdef)) then
           begin
-            { a scaled Currency divisor of 1 is 10000, but mod works on the
-              raw values, so x mod y is only 0 for a raw y of 1 or -1 }
-            if (nodetype=divn) and
-               is_currency(right.resultdef) and
-               (nf_is_currency in right.flags) then
-              identity:=10000
-            else
-              identity:=1;
             rv:=tordconstnode(right).value;
+            if rv = 0 then
+              begin
+                { if the node is derived from a generic const parameter
+                  then don't issue an error }
+                if not (nf_generic_para in flags) then
+                  Message(parser_e_division_by_zero);
+                { recover }
+                tordconstnode(right).value := 1;
+                exit;
+              end;
+            { Scale mixed operands before folding. Even division by one
+              truncates the fractional part of a Currency dividend. }
+            if is_currency(left.resultdef) or is_currency(right.resultdef) then
+              exit;
 {$if defined(llvm) or defined(aarch64)}
             { These back ends check MinInt/-1 for variable divisors. Keep
               the check when the inliner exposes -1 as a constant. }
@@ -246,21 +246,12 @@ implementation
                   result:=hp;
                 exit;
               end;
-            if rv=identity then
+            if rv=1 then
               exit(left.getcopy);
-            if rv = 0 then
-              begin
-                { if the node is derived from a generic const parameter
-                  then don't issue an error }
-                if not (nf_generic_para in flags) then
-                  Message(parser_e_division_by_zero);
-                { recover }
-                tordconstnode(right).value := 1;
-              end;
             { the following simplification is also required for correctness
               on x86, as its transformation of divisions by constants to
               multiplications and shifts does not handle -1 correctly }
-            if (rv=-identity) and
+            if (rv=-1) and
                (nodetype=divn) then
               begin
                 result:=cunaryminusnode.create(left);
@@ -358,7 +349,7 @@ implementation
     function tmoddivnode.pass_typecheck:tnode;
       var
         else_block,
-        hp,l,r,t : tnode;
+        hp,t : tnode;
         rd,ld : torddef;
         else_statements,
         statements : tstatementnode;
@@ -557,56 +548,27 @@ implementation
          if assigned(result) then
            exit;
 
-         { when the result is currency we need some extra code for
-           division. this should not be done when the divn node is
-           created internally }
-         if (nodetype=divn) and
-            not(nf_internal in flags) and
+         { Dividing two scaled values cancels both scales, whereas the
+           remainder retains the scale of the dividend. Internal divisions
+           already supply their own scaling. }
+         if not(nf_internal in flags) and
             not(nf_is_currency in flags) and
-            is_currency(resultdef) and
-            (nf_is_currency in left.flags) then
-          begin
-            if (nf_is_currency in right.flags) then
-              begin
-                { Create a copy of the node but avoid processing the left and right
-                  nodes again unnecessarily }
-                l:=left;
-                left:=nil;
-                r:=right;
-                right:=nil;
-                t:=getcopy;
-                tbinarynode(t).left:=l;
-                tbinarynode(t).right:=r;
-
-                if s64currencytype.typ = floatdef then
-                  hp:=caddnode.create_internal(muln,t,crealconstnode.create_currency_scalar(s64currencytype))
-                else
-                  hp:=caddnode.create_internal(muln,t,cordconstnode.create_currency_scalar(s64currencytype));
-                include(hp.flags,nf_is_currency);
-                result:=hp;
-              end
-            else
-              begin
-                { If dividing a Currency by a non-Currency integer, the result
-                  is already scaled }
-                include(flags,nf_is_currency);
-              end;
-          end;
-
-         { When calculating A mod B, the result is already scaled if both are
-           Currency, and if B is a non-Currency integer, then it must be
-           converted. }
-         if (nodetype=modn) and
-            not(nf_internal in flags) and
-            not(nf_is_currency in flags) and
-            is_currency(resultdef) and
-            (nf_is_currency in left.flags) then
-          begin
-            if not (nf_is_currency in right.flags) then
-              inserttypeconv(right,s64currencytype);
-
-            include(flags,nf_is_currency)
-          end;
+            is_currency(resultdef) and (nf_is_currency in left.flags) then
+           begin
+             if (nodetype=divn) and (nf_is_currency in right.flags) then
+               begin
+                 { Keep the product in Int64, then restore Currency even
+                   if checked multiplication lowers to an Int64 helper. }
+                 hp:=getcopy;
+                 include(hp.flags,nf_internal);
+                 hp:=ctypeconvnode.create_internal(hp,s64inttype);
+                 hp:=caddnode.create_internal(muln,hp,cordconstnode.create_currency_scalar(s64inttype));
+                 result:=ctypeconvnode.create_internal(hp,resultdef);
+                 include(result.flags,nf_is_currency);
+               end
+             else
+               include(flags,nf_is_currency);
+           end;
 
          if (nodetype=modn) and (mdnf_isomod in moddivnodeflags) then
            begin

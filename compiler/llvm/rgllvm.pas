@@ -45,13 +45,6 @@ unit rgllvm;
         procedure substitute_spilled_registers(const spregs: tspillregsinfo; instr: tai_cpu_abstract_sym; opidx: longint); override;
         procedure determine_spill_registers(list: TasmList; headertai: tai); override;
         procedure get_spill_temp(list:TAsmlist;spill_temps: Tspill_temp_list; supreg: tsuperregister);override;
-       strict protected
-       type
-         tregwrites = (rw_none, rw_one, rw_multiple);
-         pwrittenregs = ^twrittenregs;
-         twrittenregs = bitpacked array[tsuperregister] of tregwrites;
-       var
-        writtenregs: pwrittenregs;
       end;
 
 
@@ -175,43 +168,32 @@ implementation
      procedure trgllvm.determine_spill_registers(list: TasmList; headertai: tai);
        var
          hp: tai;
-         reg: tregister;
+         written: array of byte;
          sr: tsuperregister;
          i: longint;
        begin
          spillednodes.clear;
-         { registers must be in SSA form -> determine all registers that are
-           written to more than once }
+         setlength(written,maxreg);
          hp:=headertai;
-         { 2 bits per superregister, rounded up to a byte }
-         writtenregs:=allocmem((maxreg*bitsizeof(twrittenregs[low(tsuperregister)])+7) shr 3);
          while assigned(hp) do
            begin
-             case hp.typ of
-               ait_llvmins:
+             if hp.typ=ait_llvmins then
+               with taillvm(hp) do
                  begin
-                   { The only result operand is at index 0 or 1. }
-                   for i:=0 to min(1,taillvm(hp).ops-1) do
-                     if (taillvm(hp).oper[i]^.typ=top_reg) and
-                        (getregtype(taillvm(hp).oper[i]^.reg)=regtype)  and
-                        (taillvm(hp).spilling_get_operation_type(i)=operand_write) then
-                       begin
-                         reg:=taillvm(hp).oper[i]^.reg;
-                         sr:=getsupreg(reg);
-                         if writtenregs^[sr]<rw_multiple then
-                           writtenregs^[sr]:=succ(writtenregs^[sr]);
-                       end;
+                   i:=result_operand;
+                   if (i>=0) and (i<ops) and (oper[i]^.typ=top_reg) and
+                      (getregtype(oper[i]^.reg)=regtype) then
+                     begin
+                       sr:=getsupreg(oper[i]^.reg);
+                       if written[sr]<2 then
+                         inc(written[sr]);
+                     end;
                  end;
-               else
-                 ;
-             end;
              hp:=tai(hp.next);
            end;
-         { add all registers with multiple writes to the spilled nodes }
          for sr:=0 to maxreg-1 do
-           if writtenregs^[sr]=rw_multiple then
+           if written[sr]=2 then
              spillednodes.add(sr);
-         freemem(writtenregs);
        end;
 
 

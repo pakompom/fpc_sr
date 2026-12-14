@@ -624,19 +624,21 @@ unit rgobj;
         endspill:boolean;
         i : Longint;
       begin
-        { LLVM needs spills only for registers written more than once.
-          Find those before constructing the interference graph. If any
-          exist, the initial spill pass below consumes them. Keep the
-          regular path for initial memory locations and allocator listings. }
+        { LLVM needs no register colouring. Spill each multi-write register
+          to its own slot. The replacement registers are single-assignment
+          by construction. Keep the graph for initial memory locations and
+          allocator listings. }
         if ssa_safe and (spillinfo=nil) and
            (current_settings.globalswitches*[cs_asm_source,cs_asm_regalloc,cs_no_regalloc]=[]) then
           begin
             determine_spill_registers(list,headertai);
-            if spillednodes.length=0 then
+            if spillednodes.length<>0 then
               begin
-                current_filepos:=current_procinfo.exitpos;
-                exit;
+                spill_registers(list,headertai);
+                spillednodes.clear;
               end;
+            current_filepos:=current_procinfo.exitpos;
+            exit;
           end;
         { Insert regalloc info for imaginary registers }
         insert_regalloc_info_all(list);
@@ -1923,6 +1925,8 @@ unit rgobj;
         for subreg:=high(tsubregister) downto low(tsubregister) do
           if subreg in subregconstraints then
             break;
+        if ssa_safe and (ibitmap=nil) then
+          exit(getregister(list,subreg));
         p:=getnewreg(subreg);
         live_registers.add(p);
         result:=newreg(regtype,p,subreg);
@@ -1940,6 +1944,8 @@ unit rgobj;
       var
         supreg:Tsuperregister;
       begin
+        if ssa_safe and (ibitmap=nil) then
+          exit;
         supreg:=getsupreg(r);
         live_registers.delete(supreg);
         insert_regalloc_info(list,supreg);
@@ -2481,9 +2487,13 @@ unit rgobj;
         live_registers.clear;
         { spilling should start with the node with the highest number of interferences, so we can coalesce as
           much as possible spilled nodes (coalesce in case of spilled node means they share the same memory location) }
-        sort_spillednodes;
-        for i:=first_imaginary to maxreg-1 do
-          exclude(reginfo[i].flags,ri_selected);
+        if assigned(ibitmap) then
+          begin
+            sort_spillednodes;
+            for i:=first_imaginary to maxreg-1 do
+              exclude(reginfo[i].flags,ri_selected);
+            alloc_spillinfo(maxreg);
+          end;
         SetLength(spill_temps,maxreg);
         supregset_reset(regs_to_spill_set,false,$ffff);
 
@@ -2491,8 +2501,6 @@ unit rgobj;
         writeln('trgobj.spill_registers: Got maxreg ',maxreg);
         writeln('trgobj.spill_registers: Spilling ',spillednodes.length,' nodes');
 {$endif DEBUG_SPILLCOALESCE}
-        { after each round of spilling, more registers could be used due to allocations for spilling }
-        alloc_spillinfo(maxreg);
         { Allocate temps and insert in front of the list }
         templist:=TAsmList.create;
         { Safe: this procedure is only called if there are spilled nodes. }
@@ -2506,14 +2514,18 @@ unit rgobj;
               writeln('trgobj.spill_registers: Spilling ',t);
 {$endif DEBUG_SPILLCOALESCE}
 
+              supregset_include(regs_to_spill_set,t);
+              if not assigned(ibitmap) then
+                begin
+                  get_spill_temp(templist,spill_temps,t);
+                  continue;
+                end;
               spillinfo[t].interferences:=Tinterferencebitmap.create;
 
               { copy interferences }
               for j:=0 to maxreg-1 do
                 spillinfo[t].interferences[0,j]:=ibitmap[t,j];
 
-              { Alternative representation. }
-              supregset_include(regs_to_spill_set,t);
               { Clear all interferences of the spilled register. }
               clear_interferences(t);
 

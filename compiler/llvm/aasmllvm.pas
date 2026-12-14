@@ -171,6 +171,7 @@ interface
         procedure landingpad_add_clause(op: tllvmop; def: tdef; kind: TAsmSymbol);
 
         { register spilling code }
+        function result_operand: longint;
         function spilling_get_operation_type(opnr: longint): topertype;override;
         function spilling_get_reg_type(opnr: longint): tdef;
       end;
@@ -749,58 +750,29 @@ implementation
       end;
 
 
-    function taillvm.spilling_get_operation_type(opnr: longint): topertype;
+    function taillvm.result_operand: longint;
       begin
         case llvmopcode of
-          la_ret, la_br, la_switch, la_indirectbr,
-          la_resume,
-          la_unreachable,
-          la_ehbarrier,
-          la_store,
-          la_atomicstore,
-          la_fence:
-            begin
-              { instructions that never have a result }
-              result:=operand_read;
-            end;
-          la_alloca,
-          la_trunc, la_zext, la_sext, la_fptrunc, la_fpext,
-          la_fptoui, la_fptosi, la_uitofp, la_sitofp,
-          la_ptrtoint, la_inttoptr,
-          la_bitcast,
-          la_add, la_fadd, la_sub, la_fsub, la_mul, la_fmul,
-          la_udiv,la_sdiv, la_fdiv, la_urem, la_srem, la_frem,
-          la_shl, la_lshr, la_ashr, la_and, la_or, la_xor,
-          la_extractelement, la_insertelement, la_shufflevector,
-          la_extractvalue, la_insertvalue,
-          la_getelementptr,
-          la_load,
-          la_icmp, la_fcmp,
-          la_phi, la_select,
-          la_va_arg, la_landingpad,
-          la_freeze, la_atomicrmw, la_cmpxchg, la_atomicload:
-            begin
-              if opnr=0 then
-                result:=operand_write
-              else
-                result:=operand_read;
-            end;
-          la_invoke, la_call:
-            begin
-              if opnr=1 then
-                result:=operand_write
-              else
-                result:=operand_read;
-            end;
-          la_blockaddress:
-            case opnr of
-              1: result:=operand_write
-              else
-                result:=operand_read;
-            end
+          la_ret,la_br,la_switch,la_indirectbr,la_resume,la_unreachable,
+          la_store,la_atomicstore,la_fence,la_type,la_catch,la_filter,
+          la_cleanup,la_asmblock,la_ehbarrier:
+            result:=-1;
+          la_invoke,la_call,la_blockaddress:
+            result:=1;
+          la_none,la_x_to_inttoptr,la_ptrtoint_to_x:
+            internalerror(2013103101);
           else
-            internalerror(2013103101)
+            result:=0;
         end;
+      end;
+
+
+    function taillvm.spilling_get_operation_type(opnr: longint): topertype;
+      begin
+        if opnr=result_operand then
+          result:=operand_write
+        else
+          result:=operand_read;
       end;
 
 

@@ -1198,7 +1198,7 @@ implementation
     procedure tcgprocinfo.TransformNodeTree;
       var
         i : integer;
-        UserCode : TNode;
+        UserCode, n : TNode;
         updated,
         RedoDFA : boolean;
       begin
@@ -1273,30 +1273,33 @@ implementation
              variables ...
              ... but not for the finalization section of a unit, we would need global dfa to handle
              it properly }
-           if potype_unitfinalize<>procdef.proctypeoption then
-             { iterate through life info of the first node }
-             for i:=0 to dfabuilder.nodemap.count-1 do
-               begin
-                 UserCode:=GetUserCode();
-                 if i in UserCode.optinfo^.life then
-                   begin
-                     { do not warn for certain parameters: }
-                     if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
-                       { do not warn about parameters passed by var }
-                       (((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varspez=vs_var) and
-                       { function result is passed by var but it must be initialized }
-                       not(vo_is_funcret in tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions)) or
-                       { do not warn about initialized hidden parameters }
-                       ((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[]))) then
-                       CheckAndWarn(UserCode,tnode(dfabuilder.nodemap[i]));
-                   end
-                 else
-                   begin
-                     if (tnode(dfabuilder.nodemap[i]).nodetype=loadn) and
-                       (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ in [staticvarsym,localvarsym]) then
-                       tabstractnormalvarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).noregvarinitneeded:=true
-                   end;
-               end;
+           if (potype_unitfinalize<>procdef.proctypeoption) and (dfabuilder.nodemap.count>0) then
+             begin
+               UserCode:=GetUserCode();
+               { iterate through life info of the first node }
+               for i:=0 to dfabuilder.nodemap.count-1 do
+                 begin
+                   n:=tnode(dfabuilder.nodemap[i]);
+                   if i in UserCode.optinfo^.life then
+                     begin
+                       { do not warn for certain parameters: }
+                       if not((n.nodetype=loadn) and (tloadnode(n).symtableentry.typ=paravarsym) and
+                         { do not warn about parameters passed by var }
+                         (((tparavarsym(tloadnode(n).symtableentry).varspez=vs_var) and
+                         { function result is passed by var but it must be initialized }
+                         not(vo_is_funcret in tparavarsym(tloadnode(n).symtableentry).varoptions)) or
+                         { do not warn about initialized hidden parameters }
+                         ((tparavarsym(tloadnode(n).symtableentry).varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[]))) then
+                         CheckAndWarn(UserCode,n);
+                     end
+                   else
+                     begin
+                       if (n.nodetype=loadn) and
+                         (tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym]) then
+                         tabstractnormalvarsym(tloadnode(n).symtableentry).noregvarinitneeded:=true
+                     end;
+                 end;
+             end;
 
            if cs_opt_dead_store_eliminate in current_settings.optimizerswitches then
              begin

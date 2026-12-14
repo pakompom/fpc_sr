@@ -54,7 +54,7 @@ unit optdfa;
   implementation
 
     uses
-      globtype,cdynset,
+      globtype,cdynset,cclasses,
       systems,
       constexp,
       verbose,
@@ -984,6 +984,8 @@ unit optdfa;
 
       var
         SearchNodeInfo : TSearchNodeInfo;
+        visited: TFPList;
+        i: longint;
 
       function DoCheck(node : tnode) : boolean;
         var
@@ -1013,6 +1015,7 @@ unit optdfa;
           if tnf_processing in node.transientflags then
             exit;
           include(node.transientflags,tnf_processing);
+          visited.add(node);
 
           if not(assigned(node.optinfo)) or not(nodetosearch.optinfo^.index in node.optinfo^.life) then
             exit;
@@ -1170,8 +1173,13 @@ unit optdfa;
 
       begin
         SearchNodeInfo.nodetosearch:=nodetosearch;
+        { Clear just the marks set by this search. A full walk for every
+          live variable can dominate large routines. }
+        visited:=TFPList.Create;
         DoCheck(code);
-        foreachnodestatic(pm_postprocess,code,@ResetProcessing,nil);
+        for i:=0 to visited.count-1 do
+          exclude(tnode(visited[i]).transientflags,tnf_processing);
+        visited.free;
       end;
 
 

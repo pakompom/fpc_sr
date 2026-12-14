@@ -31,12 +31,14 @@ unit optutils;
       globtype;
 
     type
-      { this implementation should be really improved,
-        its purpose is to find equal nodes }
+      { Keep DFA indices in insertion order. Bucket links are one-based
+        so a zero-filled table represents the empty set. }
       TIndexedNodeSet = class(TFPList)
-        function Add(node : tnode) : boolean;
-        function Includes(node : tnode) : tnode;
-        function Remove(node : tnode) : boolean;
+      private
+        heads: array[0..255] of longint;
+        links: array of longint;
+      public
+        procedure Add(node: tnode);
       end;
 
     procedure SetNodeSucessors(p,last : tnode);
@@ -67,54 +69,39 @@ unit optutils;
       cutils,cdynset,
       verbose,
       optbase,
-      ncal,nbas,nflw,nutils,nset,ncon;
+      ncal,nbas,nflw,nutils,nset,ncon,nld;
 
-    function TIndexedNodeSet.Add(node : tnode) : boolean;
+    procedure TIndexedNodeSet.Add(node: tnode);
       var
-        i : Integer;
-        p : tnode;
+        key: ptruint;
+        bucket, i: longint;
       begin
         node.allocoptinfo;
-        p:=Includes(node);
-        if assigned(p) then
+        { Equal loads refer to the same symbol, equal temp references to
+          the same temp. Temp creations compare structurally. }
+        case node.nodetype of
+          loadn: key:=ptruint(tloadnode(node).symtableentry);
+          temprefn: key:=ptruint(ttemprefnode(node).tempinfo);
+          else key:=0;
+        end;
+        bucket:=((key shr 4) xor (key shr 12)) and high(heads);
+        i:=heads[bucket];
+        while i<>0 do
           begin
-            result:=false;
-            node.optinfo^.index:=p.optinfo^.index;
-          end
-        else
-          begin
-            i:=inherited Add(node);
-            node.optinfo^.index:=i;
-            result:=true;
-          end
-      end;
-
-
-    function TIndexedNodeSet.Includes(node : tnode) : tnode;
-      var
-        i : longint;
-      begin
-        for i:=0 to Count-1 do
-          if tnode(List[i]).isequal(node) then
-            begin
-              result:=tnode(List[i]);
-              exit;
-            end;
-        result:=nil;
-      end;
-
-
-    function TIndexedNodeSet.Remove(node : tnode) : boolean;
-      var
-        p : tnode;
-      begin
-        result:=false;
-        p:=Includes(node);
-        if assigned(p) then
-          begin
-            if inherited Remove(p)<>-1 then
-              result:=true;
+            dec(i);
+            if tnode(List[i]).isequal(node) then
+              begin
+                node.optinfo^.index:=i;
+                exit;
+              end;
+            i:=links[i];
           end;
+        i:=inherited Add(node);
+        node.optinfo^.index:=i;
+        if i>=length(links) then
+          setlength(links,Capacity);
+        links[i]:=heads[bucket];
+        heads[bucket]:=i+1;
       end;
 
 

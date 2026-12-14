@@ -52,7 +52,10 @@ procedure Run;
 begin
   Trace:='';
   SingleFirst(Sqr(SingleSource),Min(A,B)); Check('ABS',5,20);
-  Seen:=Round(IntSource-ExtendedSource); Check('EI',2,21);
+  Seen:=Round(IntSource-ExtendedSource); Check('IE',2,21);
+  Seen:=Round(ExtendedSource-IntSource); Check('IE',-2,24);
+  Seen:=Round(DoubleSource-IntSource); Check('ID',-2,25);
+  Seen:=Round(SingleSource-IntSource); Check('IS',-2,26);
   Doubles(Sqr(SingleSource),Min(A,B)); Check('ABS',5,1);
   Doubles(Sqr(DoubleSource),Min(A,B)); Check('ABD',5,2);
   Doubles(SingleSource,Min(A,B)); Check('ABS',3,3);
@@ -74,7 +77,10 @@ end;
 procedure RunPC24;
 begin
   SingleFirst(Sqr(SingleSource),Min(A,B)); Check('ABS',5,22);
-  Seen:=Round(IntSource-ExtendedSource); Check('EI',2,23);
+  Seen:=Round(IntSource-ExtendedSource); Check('IE',2,23);
+  Seen:=Round(ExtendedSource-IntSource); Check('IE',-2,27);
+  Seen:=Round(DoubleSource-IntSource); Check('ID',-2,28);
+  Seen:=Round(SingleSource-IntSource); Check('IS',-2,29);
   Doubles(Sqr(SingleSource),Min(A,B)); Check('ABS',5,16);
   Extendeds(Sqr(SingleSource),Min(A,B)); Check('SAB',5,17);
   Doubles(Sqr(DoubleSource),Min(A,B)); Check('ABD',5,18);

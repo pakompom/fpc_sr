@@ -177,13 +177,9 @@ end;
 function delphi_source_extended(p: tnode): boolean;
 begin
   if p.delphi_demand_valid then exit(p.delphi_extended);
-  if (p.nodetype=typeconvn) and
-     (is_fpu(tunarynode(p).left.resultdef) or
-      (is_fpu(p.resultdef) and is_integer(tunarynode(p).left.resultdef) and
-       not (nf_explicit in p.flags))) then
-    { Real conversions retain the source operand's scheduling class.
-      An implicit integer load does not become an Extended getter merely
-      because arithmetic lowering selected an Extended register. }
+  if (p.nodetype=typeconvn) and is_fpu(tunarynode(p).left.resultdef) then
+    { Source real conversions retain the source operand's scheduling class.
+      This concerns evaluation order only; explicit casts still round values. }
     exit(delphi_source_extended(tunarynode(p).left));
   result:=is_fpu(p.resultdef) and
     ((p.nodetype in [addn,subn,muln,slashn]) or
@@ -216,6 +212,11 @@ begin
     typeconvn:
       begin
         result:=delphi_source_demand(tunarynode(p).left);
+        { An integer loaded onto the x87 stack needs both integer and FPU
+          resources, regardless of the chosen target real representation. }
+        if is_fpu(p.resultdef) and is_integer(tunarynode(p).left.resultdef) and
+           not is_constnode(tunarynode(p).left) then
+          exit(result or $41);
         { Delphi 2007 scalar conversion demand.
           A narrowing scalar conversion needs an integer register, and a
           byte destination also constrains it to a byte-addressable register.

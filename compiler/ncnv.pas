@@ -358,15 +358,20 @@ implementation
       explicit_conversion:boolean);
       begin
         if not(cs_delphi_order in operand.localswitches) or
-           not delphi_bound(operand) or not is_integer(destination) then exit;
+           not is_integer(destination) then exit;
+        { A narrowed length can be widened again for the formal parameter. }
+        while (operand.nodetype=typeconvn) and operand.delphi_calllike do
+          operand:=ttypeconvnode(operand).left;
+        if not delphi_bound(operand) then exit;
         { Delphi's array and string bound helpers return Integer. FPC uses
           SizeInt, so a 64-to-32 target conversion need not be a source
           conversion, while an elided conversion to Int64/NativeInt can be.
-          Preserve that distinction without changing the converted value.
-          Explicit casts still form source capture barriers. }
+          Delphi captures string lengths before a later inline argument
+          even through a cast. Array bounds lose that property on conversion. }
         delphi_set_source_order(p,delphi_source_demand(operand),false,
-          (delphi32_size(destination)=4) and not explicit_conversion and
-          delphi_prefix_capturable(operand));
+          delphi_prefix_capturable(operand) and
+          (is_dynamicstring(tunarynode(operand).left.resultdef) or
+           ((delphi32_size(destination)=4) and not explicit_conversion)));
       end;
 
     procedure preserve_delphi_source_type(p:tnode; destination:tdef;

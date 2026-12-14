@@ -44,8 +44,12 @@ var Value: Int64;
 begin
   Reset; Integers(Length(Text),Min(One,Mutate));
   if Seen<>2 then Halt(1);
-  Reset; Wides(High(Text),Min(One,Mutate));
-  if Seen<>3 then Halt(2);
+  Reset; Wides(Length(Text),Min(One,Mutate));
+  if Seen<>2 then Halt(2);
+  Reset; Wides(Int64(Length(Text)),Min(One,Mutate));
+  if Seen<>2 then Halt(10);
+  Reset; Integers(Byte(Length(Text)),Min(One,Mutate));
+  if Seen<>2 then Halt(11);
   Reset; Natives(One,Mutate);
   if (Trace<>'OM') or (Seen<>1) then Halt(3);
   SetLength(Values,10);

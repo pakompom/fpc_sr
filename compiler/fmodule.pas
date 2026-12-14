@@ -355,6 +355,7 @@ interface
       end;
 
     var
+       module_reset_generation: cardinal;
        main_module       : tmodule;     { Main module of the program }
        current_module    : tmodule;     { Current module which is compiled or loaded }
        usedunits         : tlinkedlist; { Used units for this program }
@@ -907,6 +908,8 @@ implementation
         current_debuginfo_reset : boolean;
         m : tmodule;
       begin
+        if for_recompile then
+          inc(module_reset_generation);
         is_reset:=true;
         do_recompile:=false;
         fromppu:=false;

@@ -168,6 +168,7 @@ interface
           property datasize : asizeint read _datasize write setdatasize;
           property paddingsize: word read _paddingsize write _paddingsize;
 {$ifdef llvm}
+          procedure deref(only_registered: boolean);override;
           property llvmst: tllvmshadowsymtable read getllvmshadowsymtabll;
 {$endif llvm}
        end;
@@ -1214,6 +1215,16 @@ implementation
 ****************************************************************************}
 
 {$ifdef llvm}
+    procedure tabstractrecordsymtable.deref(only_registered: boolean);
+      begin
+        { The shadow layout borrows field types, including types from units
+          that may have been recompiled since the layout was built. }
+        fllvmst.free;
+        fllvmst:=nil;
+        inherited deref(only_registered);
+      end;
+
+
     function tabstractrecordsymtable.getllvmshadowsymtabll: tllvmshadowsymtable;
       begin
         if not assigned(fllvmst) then

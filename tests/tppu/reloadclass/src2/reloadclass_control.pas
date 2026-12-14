@@ -7,6 +7,10 @@ interface
 
 uses reloadclass_base, reloadclass_child;
 
+{ The local record survives the reload of its field type. }
+type TSlot = record Item: TBase end;
+const Slot: TSlot = (Item: nil);
+
 const Factor = 2; // changes the interface CRC, forcing base to be recompiled
 
 { LLVM emits these initializers while parsing the interface, before base's
@@ -26,7 +30,7 @@ begin
   Accept(Value);
   if Inlined(Value)<>Value then
     Halt(1);
-  if (Empty<>nil) or (Data[0].Item<>nil) or
+  if (Slot.Item<>nil) or (Empty<>nil) or (Data[0].Item<>nil) or
      (Data[1].Callback(Value)<>Value) then
     Halt(3);
 end;

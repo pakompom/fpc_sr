@@ -730,6 +730,7 @@ interface
           exp_funcretloc : tregister;   { explicit funcretloc for AmigaOS }
 {$endif}
           funcretloc : array[callerside..calleeside] of TCGPara;
+          paraloc_generation: cardinal;
           has_paraloc_info : tcallercallee; { paraloc info is available }
           { number of user visible parameters }
           maxparacount,
@@ -6530,6 +6531,18 @@ implementation
 
     procedure tabstractprocdef.init_paraloc_info(side: tcallercallee);
       begin
+        { Computed locations can borrow pointer types from the module that
+          first used this procedure. Its reset need not re-resolve the
+          procedure itself (e.g. a System helper). Explicit caller locations
+          are part of the declaration and have their own PPU references. }
+        if paraloc_generation<>module_reset_generation then
+          begin
+            if po_explicitparaloc in procoptions then
+              done_paraloc_info(calleeside)
+            else
+              done_paraloc_info(callbothsides);
+            paraloc_generation:=module_reset_generation;
+          end;
         if (side in [callerside,callbothsides]) and
            not(has_paraloc_info in [callerside,callbothsides]) then
           begin
@@ -8080,6 +8093,7 @@ implementation
         tprocvardef(result).minparacount:=minparacount;
         for i:=low(funcretloc) to high(funcretloc) do
           tprocvardef(result).funcretloc[i]:=funcretloc[i].getcopy;
+        tprocvardef(result).paraloc_generation:=paraloc_generation;
         tprocvardef(result).has_paraloc_info:=has_paraloc_info;
 {$ifdef m68k}
         tprocvardef(result).exp_funcretloc:=exp_funcretloc;

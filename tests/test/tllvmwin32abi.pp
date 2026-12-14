@@ -8,6 +8,7 @@ type
   TSmall = packed record A, B, C: Byte end;
   TPair = record A, B: LongInt end;
   TFloatRecord = record Value: Single end;
+  TDoubleRecord = record Value: Double end;
   TRegFunction = function(A, B, C, D, E: LongInt): LongInt; register;
 
 { Handwritten native entry points check LLVM's caller against the existing
@@ -102,6 +103,26 @@ end;
 
 { The native i386 backend cannot return non-power-of-two record sizes. }
 {$ifdef CPULLVM}
+{ Win32 cdecl returns odd-sized records via a pointer, and single-field
+  floating-point records in ST0. NativeFloatBits above checks register ABI. }
+function NativeSmall: TSmall; cdecl; assembler; nostackframe;
+asm
+  movl 4(%esp),%eax
+  movb $4,(%eax)
+  movb $5,1(%eax)
+  movb $6,2(%eax)
+end;
+
+function NativeSingle: TFloatRecord; cdecl; assembler; nostackframe;
+asm
+  fld1
+end;
+
+function NativeDouble: TDoubleRecord; cdecl; assembler; nostackframe;
+asm
+  fld1
+end;
+
 function EchoSmall(Value: TSmall): TSmall; cdecl;
 begin
   Result.A := Value.C;
@@ -165,6 +186,10 @@ begin
 {$ifdef CPULLVM}
       Small := EchoSmall(Small);
       if (Small.A <> 3) or (Small.B <> 2) or (Small.C <> 1) then Halt(11);
+      Small := NativeSmall;
+      if (Small.A <> 4) or (Small.B <> 5) or (Small.C <> 6) then Halt(17);
+      if NativeSingle.Value <> 1.0 then Halt(18);
+      if NativeDouble.Value <> 1.0 then Halt(19);
 {$endif CPULLVM}
       if NativeFloatBits <> $3fa00000 then Halt(12);
       if ExtendedValue(1.25,2) <> 3.25 then Halt(9);

@@ -335,14 +335,22 @@ unit cpupara;
           usedef:=p.returndef
         else
           usedef:=forcetempdef;
-        { on darwin/i386, if a record has only one field and that field is a
-          single or double, it has to be returned like a single/double }
-        if (target_info.system in [system_i386_darwin,system_i386_iphonesim,
-                                   system_i386_freebsd,system_i386_openbsd,
-                                   system_i386_os2,system_i386_emx]) and
+        { These ABIs return a record wrapping a single or double in ST0. }
+        if ((target_info.system in [system_i386_darwin,system_i386_iphonesim,
+                                    system_i386_freebsd,system_i386_openbsd,
+                                    system_i386_os2,system_i386_emx])
+{$ifdef llvm}
+            or ((target_info.system=system_i386_win32) and
+                (p.proccalloption=pocall_cdecl) and (usedef.typ=recorddef) and
+                not is_managed_type(usedef))
+{$endif}
+           ) and
            ((usedef.typ=recorddef) or
             is_object(usedef)) and
            tabstractrecordsymtable(tabstractrecorddef(usedef).symtable).has_single_field(fdef) and
+{$ifdef llvm}
+           ((target_info.system<>system_i386_win32) or (usedef.size=fdef.size)) and
+{$endif}
            (fdef.typ=floatdef) and
            (tfloatdef(fdef).floattype in [s32real,s64real]) then
           usedef:=fdef;

@@ -95,6 +95,7 @@ interface
       optimizations.  As a result,we only use it for aggregate parameters of
       which we know that they should be passed on the stack }
     function llvmbyvalparaloc(paraloc: pcgparalocation): boolean;
+    function llvmusesret(def: tdef; calloption: tproccalloption): boolean;
 
     { returns whether a def is represented by an aggregate type in llvm
       (struct, array) }
@@ -438,6 +439,21 @@ implementation
           { comp/currency need to be converted to s(c)80real first }
           internalerror(2019122902);
       end;
+    end;
+
+
+  function llvmusesret(def: tdef; calloption: tproccalloption): boolean;
+    begin
+{$if defined(i386)}
+      { Win32 C returns the hidden result pointer in EAX. Delphi calling
+        conventions keep their existing register and stack layouts. }
+      result:=(target_info.system=system_i386_win32) and (calloption=pocall_cdecl) and
+        (def.typ=recorddef) and not is_managed_type(def);
+{$elseif defined(aarch64)}
+      result:=not is_managed_type(def);
+{$else}
+      result:=true;
+{$endif}
     end;
 
 
@@ -971,16 +987,9 @@ implementation
 {$endif aarch64}
               if withattributes then
                 begin
-{$ifndef i386}
-                  if first
-{$ifdef aarch64}
-                     and not is_managed_type(hp.vardef)
-{$endif aarch64}
-                    then
-                      encodedstr:=encodedstr+llvmparatypeattr(' sret',hp.vardef,false)+' noalias nocapture'
-                    else
-{$endif i386}
-                      encodedstr:=encodedstr+' noalias nocapture';
+                  if first and llvmusesret(hp.vardef,proccalloption) then
+                    encodedstr:=encodedstr+llvmparatypeattr(' sret',hp.vardef,false);
+                  encodedstr:=encodedstr+' noalias nocapture';
                 end;
             end
           else if not paramanager.push_addr_param(hp.varspez,hp.vardef,proccalloption) and

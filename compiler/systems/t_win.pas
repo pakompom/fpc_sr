@@ -75,6 +75,7 @@ interface
       private
          Function  WriteResponseFile(isdll:boolean) : Boolean;
          Function  WriteLLDResponseFile : Boolean;
+         Function  DoLink(const outname: TCmdStr; isdll: boolean): boolean;
          Function  PostProcessExecutable(const fn:string;isdll:boolean) : Boolean;
       public
          Constructor Create;override;
@@ -1488,13 +1489,24 @@ implementation
 
 
     function TExternalLinkerWin.MakeExecutable:boolean;
+      begin
+        result:=DoLink(current_module.exefilename,false);
+      end;
+
+
+    function TExternalLinkerWin.MakeSharedLibrary:boolean;
+      begin
+        result:=DoLink(current_module.sharedlibfilename,true);
+      end;
+
+
+    function TExternalLinkerWin.DoLink(const outname: TCmdStr; isdll: boolean): boolean;
       var
         MapStr,
         binstr,
         cmdstr  : TCmdStr;
         success : boolean;
         cmds,i       : longint;
-        AsBinStr     : string;
         GCSectionsStr,
         StripStr,
         RelocStr,
@@ -1503,7 +1515,7 @@ implementation
         ImageBaseStr : string[40];
       begin
         if not(cs_link_nolink in current_settings.globalswitches) then
-         Message1(exec_i_linking,current_module.exefilename);
+         Message1(exec_i_linking,outname);
 
         { Create some replacements }
         RelocStr:='';
@@ -1513,23 +1525,22 @@ implementation
         StripStr:='';
         MapStr:='';
         GCSectionsStr:='';
-{$ifdef AARCH64}
-        AsBinStr:=FindUtil(utilsprefix+'clang');
-{$else not AARCH64}
-        AsBinStr:=FindUtil(utilsprefix+'as');
-{$endif AARCH64}
         if RelocSection then
           RelocStr:='--base-file base.$$$';
         if create_smartlink_sections then
           GCSectionsStr:='--gc-sections';
-        if target_info.system in systems_wince then
+        if not isdll and (target_info.system in systems_wince) then
           AppTypeStr:='--subsystem wince'
-        else
+        else if apptype=app_gui then
+          AppTypeStr:='--subsystem windows';
+        if isdll then
           begin
             if apptype=app_gui then
-              AppTypeStr:='--subsystem windows';
-          end;
-        if apptype=app_gui then
+              EntryStr:='--entry _DLLWinMainCRTStartup'
+            else
+              EntryStr:='--entry _DLLMainCRTStartup';
+          end
+        else if apptype=app_gui then
           EntryStr:='--entry=_WinMainCRTStartup'
         else
           EntryStr:='--entry=_mainCRTStartup';
@@ -1541,7 +1552,7 @@ implementation
           MapStr:='-Map '+maybequoted(ChangeFileExt(current_module.exefilename,'.map'));
 
       { Write used files and libraries }
-        WriteResponseFile(false);
+        WriteResponseFile(isdll);
 
       { Call linker }
         success:=false;
@@ -1551,125 +1562,29 @@ implementation
           cmds:=1;
         for i:=1 to cmds do
          begin
-           SplitBinCmd(Info.ExeCmd[i],binstr,cmdstr);
+           if isdll then
+             SplitBinCmd(Info.DllCmd[i],binstr,cmdstr)
+           else
+             SplitBinCmd(Info.ExeCmd[i],binstr,cmdstr);
            if binstr<>'' then
             begin
-              Replace(cmdstr,'$EXE',maybequoted(current_module.exefilename));
-              Replace(cmdstr,'$OPT',Info.ExtraOptions);
-              Replace(cmdstr,'$RES',maybequoted(outputexedir+Info.ResName));
-              Replace(cmdstr,'$APPTYPE',AppTypeStr);
-              Replace(cmdstr,'$ENTRY',EntryStr);
-              Replace(cmdstr,'$ASBIN',AsbinStr);
-              Replace(cmdstr,'$RELOC',RelocStr);
-              Replace(cmdstr,'$IMAGEBASE',ImageBaseStr);
-              Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
-              Replace(cmdstr,'$STRIP',StripStr);
-              Replace(cmdstr,'$MAP',MapStr);
-              if not DefFile.Empty then
-                begin
-                  DefFile.WriteFile;
-                  Replace(cmdstr,'$DEF','-d '+maybequoted(deffile.fname));
-                end
-              else
-                Replace(cmdstr,'$DEF','');
-              success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,(i=1),false);
-              if not success then
-               break;
-            end;
-         end;
-
-      { Post process }
-        if success then
-         success:=PostProcessExecutable(current_module.exefilename,false);
-
-      { Remove ResponseFile }
-        if (success) and not(cs_link_nolink in current_settings.globalswitches) then
-         begin
-           DeleteFile(outputexedir+Info.ResName);
-           DeleteFile('base.$$$');
-           DeleteFile('exp.$$$');
-           DeleteFile('deffile.$$$');
-         end;
-
-        MakeExecutable:=success;   { otherwise a recursive call to link method }
-      end;
-
-
-    Function TExternalLinkerWin.MakeSharedLibrary:boolean;
-      var
-        MapStr,
-        binstr,
-        cmdstr  : TCmdStr;
-        success : boolean;
-        cmds,
-        i       : longint;
-        AsBinStr     : string;
-        StripStr,
-        GCSectionsStr,
-        RelocStr,
-        AppTypeStr,
-        EntryStr,
-        ImageBaseStr : string[40];
-      begin
-        MakeSharedLibrary:=false;
-        if not(cs_link_nolink in current_settings.globalswitches) then
-         Message1(exec_i_linking,current_module.sharedlibfilename);
-
-      { Create some replacements }
-        RelocStr:='';
-        AppTypeStr:='';
-        EntryStr:='';
-        ImageBaseStr:='';
-        StripStr:='';
-        MapStr:='';
-        GCSectionsStr:='';
+              { Only the GNU dlltool step needs an assembler. An LLVM-MinGW
+                toolchain with clang and LLD need not contain GNU as. }
+              if Pos('$ASBIN',cmdstr)<>0 then
 {$ifdef AARCH64}
-        AsBinStr:=FindUtil(utilsprefix+'clang');
-{$else not AARCH64}
-        AsBinStr:=FindUtil(utilsprefix+'as');
-{$endif AARCH64}
-        if RelocSection then
-         RelocStr:='--base-file base.$$$';
-        if create_smartlink_sections then
-         GCSectionsStr:='--gc-sections';
-        if apptype=app_gui then
-          begin
-            AppTypeStr:='--subsystem windows';
-            EntryStr:='--entry _DLLWinMainCRTStartup'
-          end
-        else
-          EntryStr:='--entry _DLLMainCRTStartup';
-        if ImageBaseSetExplicity then
-          ImageBaseStr:='--image-base=0x'+hexStr(imagebase, SizeOf(imagebase)*2);
-        if (cs_link_strip in current_settings.globalswitches) then
-          StripStr:='-s';
-        if (cs_link_map in current_settings.globalswitches) then
-          MapStr:='-Map '+maybequoted(ChangeFileExt(current_module.exefilename,'.map'));
-
-      { Write used files and libraries }
-        WriteResponseFile(true);
-
-      { Call linker }
-        success:=false;
-        if RelocSection or (not Deffile.empty) then
-          cmds:=3
-        else
-          cmds:=1;
-        for i:=1 to cmds do
-         begin
-           SplitBinCmd(Info.DllCmd[i],binstr,cmdstr);
-           if binstr<>'' then
-            begin
-              Replace(cmdstr,'$EXE',maybequoted(current_module.sharedlibfilename));
+                Replace(cmdstr,'$ASBIN',FindUtil(utilsprefix+'clang'));
+{$else}
+                Replace(cmdstr,'$ASBIN',FindUtil(utilsprefix+'as'));
+{$endif}
+              Replace(cmdstr,'$EXE',maybequoted(outname));
               Replace(cmdstr,'$OPT',Info.ExtraOptions);
               Replace(cmdstr,'$RES',maybequoted(outputexedir+Info.ResName));
               Replace(cmdstr,'$APPTYPE',AppTypeStr);
               Replace(cmdstr,'$ENTRY',EntryStr);
-              Replace(cmdstr,'$ASBIN',AsbinStr);
               Replace(cmdstr,'$RELOC',RelocStr);
               Replace(cmdstr,'$IMAGEBASE',ImageBaseStr);
-              Replace(cmdstr,'$STRIP',StripStr);
               Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
+              Replace(cmdstr,'$STRIP',StripStr);
               Replace(cmdstr,'$MAP',MapStr);
               if not DefFile.Empty then
                 begin
@@ -1686,7 +1601,7 @@ implementation
 
       { Post process }
         if success then
-         success:=PostProcessExecutable(current_module.sharedlibfilename,true);
+         success:=PostProcessExecutable(outname,isdll);
 
       { Remove ResponseFile }
         if (success) and not(cs_link_nolink in current_settings.globalswitches) then
@@ -1696,7 +1611,8 @@ implementation
            DeleteFile('exp.$$$');
            DeleteFile('deffile.$$$');
          end;
-        MakeSharedLibrary:=success;   { otherwise a recursive call to link method }
+
+        result:=success;
       end;
 
 

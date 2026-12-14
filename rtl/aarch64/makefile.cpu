@@ -4,4 +4,5 @@
 
 CPUNAMES=aarch64 int64p math set setjump setjumph cpuh strings stringss
 CPUINCNAMES=$(addsuffix .inc,$(CPUNAMES))
+$(SYSTEMUNIT)$(PPUEXT): $(addprefix $(PROCINC)/,$(CPUINCNAMES))
 #

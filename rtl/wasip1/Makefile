@@ -939,6 +939,7 @@ ifdef NO_EXCEPTIONS_IN_SYSTEM
 override FPCOPT+=-dNO_EXCEPTIONS_IN_SYSTEM
 endif
 override FPC_SYSTEM_OPT += -Fi$(WASICOMMONINC)/wasiinc
+SYSUTILS_DEPS_OS=$(WASIUTILUNIT)$(PPUEXT)
 DOS_DEPS_OS=$(WASIAPIUNIT)$(PPUEXT) $(WASIUTILUNIT)$(PPUEXT)
 ifeq ($(strip $(shell $(FPC) -ib)),LLVM)
 WASM_LLVM_LOADERS=llvm-wasm-unwind
@@ -3040,8 +3041,9 @@ SYSINCDEPS=$(addprefix $(INC)/,$(SYSINCNAMES))
 include $(PROCINC)/makefile.cpu
 SYSCPUDEPS=$(addprefix $(PROCINC)/,$(CPUINCNAMES))
 SYSDEPS=$(SYSINCDEPS) $(SYSCPUDEPS) $(WASICOMMONINC)/wasiinc/wasitypes.inc $(WASICOMMONINC)/wasiinc/wasiprocs.inc
-SYSUTILS_DEPS_OS=$(WASIUTILUNIT)$(PPUEXT)
-$(SYSTEMUNIT)$(PPUEXT): $(addsuffix $(OEXT),$(WASM_LLVM_LOADERS))
+SYSDEPS+=$(addprefix $(WASICOMMONINC)/,rtldefs.inc sysosh.inc sysos.inc sysheap.inc sysfile.inc sysdir.inc systhrd.inc wasmmutex.inc)
+SYSDEPS+=$(addprefix $(PROCINC)/,cpuh.inc cpuinnr.inc wasm32.inc wasmmem.inc math.inc)
+$(SYSTEMUNIT)$(PPUEXT): $(SYSDEPS) $(addsuffix $(OEXT),$(WASM_LLVM_LOADERS))
 llvm-wasm-unwind$(OEXT): $(PROCINC)/llvm-wasm-unwind.c | $(COMPILER_UNITTARGETDIR)
 	$(CLANG) --target=wasm32-wasi -fwasm-exceptions -ffreestanding -fno-stack-protector -O2 -c $< -o $(UNITTARGETDIRPREFIX)$@
 si_prc$(PPUEXT) : $(WASICOMMONINC)/si_prc.pp $(SYSTEMUNIT)$(PPUEXT)

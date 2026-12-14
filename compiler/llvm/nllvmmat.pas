@@ -92,12 +92,7 @@ procedure tllvmmoddivnode.pass_generate_code;
         hlcg.g_call_system_proc(current_asmdata.CurrAsmList,'fpc_divbyzero',[],nil).resetiftemp;
         hlcg.a_label(current_asmdata.CurrAsmList,hl);
       end;
-    if ((cs_check_overflow in current_settings.localswitches) or
-        ((cs_delphi_integer32 in current_settings.localswitches) and
-         (resultdef.size=4))) and
-       is_signed(left.resultdef) and
-       ((right.nodetype<>ordconstn) or
-        (tordconstnode(right).value=-1)) then
+    if needs_signed_div_check then
       begin
         current_asmdata.getjumplabel(hl);
         location_reset(ovloc,LOC_REGISTER,OS_8);

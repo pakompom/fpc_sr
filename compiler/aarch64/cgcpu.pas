@@ -1508,8 +1508,10 @@ implementation
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
-           { this might result in a false positive overflow in case of a+0 }
-           (a<>$8000000000000000) then
+           { The minimum signed value cannot be negated at its operand
+             width. Swapping ADD/SUB would invert the overflow condition. }
+           (a<>low(int64)) and
+           not ((size=OS_S32) and (a=low(longint))) then
           begin
             if op=OP_ADD then
               op:=op_SUB
@@ -1541,10 +1543,7 @@ implementation
           OP_SUB:
             begin
               handle_reg_imm12_reg(list,TOpCG2AsmOpImm[op],size,src,a,dst,NR_NO,setflags,true);
-              { on a 64 bit target, overflows with smaller data types
-                are handled via range errors }
-              if setflags and
-                 (size in [OS_64,OS_S64]) then
+              if setflags and (size in [OS_32,OS_S32,OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
                   { the carry is tested for the operation that was asked for:
@@ -1552,7 +1551,7 @@ implementation
                     subtraction of its negation (or the other way round), SUBS
                     sets the carry exactly when the addition carries out, and
                     ADDS clears it exactly when the subtraction borrows }
-                  if size=OS_64 then
+                  if size in [OS_32,OS_64] then
                     if requestedop=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
@@ -1629,19 +1628,39 @@ implementation
     procedure tcgaarch64.a_op_reg_reg_reg_checkoverflow(list: TAsmList; op: topcg; size: tcgsize; src1, src2, dst: tregister; setflags : boolean; var ovloc : tlocation);
       var
         tmpreg1, tmpreg2: tregister;
+        extend: tshifterop;
       begin
         ovloc.loc:=LOC_VOID;
-        { overflow can only occur with 64 bit calculations on 64 bit cpus }
-        if setflags and
-           (size in [OS_64,OS_S64]) then
+        if setflags and (size in [OS_32,OS_S32,OS_64,OS_S64]) then
           begin
+            if (size in [OS_32,OS_S32]) and (op in [OP_MUL,OP_IMUL]) then
+              begin
+                { Compare the full product with its extended low word. }
+                tmpreg1:=getintregister(list,OS_64);
+                shifterop_reset(extend);
+                if op=OP_IMUL then
+                  begin
+                    list.concat(taicpu.op_reg_reg_reg(A_SMULL,tmpreg1,src2,src1));
+                    extend.shiftmode:=SM_SXTW;
+                  end
+                else
+                  begin
+                    list.concat(taicpu.op_reg_reg_reg(A_UMULL,tmpreg1,src2,src1));
+                    extend.shiftmode:=SM_UXTW;
+                  end;
+                list.concat(taicpu.op_reg_reg_shifterop(A_CMP,tmpreg1,makeregsize(tmpreg1,OS_32),extend));
+                a_load_reg_reg(list,OS_32,OS_32,makeregsize(tmpreg1,OS_32),dst);
+                location_reset(ovloc,LOC_FLAGS,OS_8);
+                ovloc.resflags:=F_NE;
+                exit;
+              end;
             case op of
               OP_ADD,
               OP_SUB:
                 begin
                   list.concat(setoppostfix(taicpu.op_reg_reg_reg(TOpCG2AsmOpReg[op],dst,src2,src1),PF_S));
                   ovloc.loc:=LOC_FLAGS;
-                  if size=OS_64 then
+                  if size in [OS_32,OS_64] then
                     if op=OP_ADD then
                       ovloc.resflags:=F_CS
                     else

@@ -48,6 +48,7 @@ interface
           procedure XMLPrintNodeInfo(var T: Text); override;
     {$endif DEBUG_NODE_XML}
          protected
+          function needs_signed_div_check: boolean;
           { override the following if you want to implement }
           { parts explicitely in the code generator (JM)    }
           function use_moddiv64bitint_helper: boolean; virtual;
@@ -185,11 +186,22 @@ implementation
       end;
 
 
+    function tmoddivnode.needs_signed_div_check: boolean;
+      begin
+        { Delphi's 32-bit IDIV traps on MinInt/-1 even with Q-. }
+        result:=is_signed(resultdef) and
+          ((cs_check_overflow in localswitches) or
+           ((cs_delphi_integer32 in localswitches) and (resultdef.size=4))) and
+          ((right.nodetype<>ordconstn) or (tordconstnode(right).value=-1));
+      end;
+
+
     function tmoddivnode.simplify(forinline : boolean):tnode;
       var
         rv,lv : tconstexprint;
         identity : int64;
         hp: tnode;
+        statements: tstatementnode;
       begin
         result:=nil;
 
@@ -211,18 +223,30 @@ implementation
             else
               identity:=1;
             rv:=tordconstnode(right).value;
-            if rv = identity then
+{$if defined(llvm) or defined(aarch64)}
+            { These back ends check MinInt/-1 for variable divisors. Keep
+              the check when the inliner exposes -1 as a constant. }
+            if forinline and (rv=-1) and needs_signed_div_check then
+              exit;
+{$endif}
+            if (nodetype=modn) and ((rv=1) or
+               ((rv=-1) and not (mdnf_isomod in moddivnodeflags))) then
               begin
-                case nodetype of
-                  modn:
-                    result := cordconstnode.create(0,left.resultdef,true);
-                  divn:
-                    result := left.getcopy;
-                  else
-                    internalerror(2019050518);
-                end;
+                hp:=cordconstnode.create(0,left.resultdef,true);
+                if might_have_sideeffects(left,[mhs_exceptions]) then
+                  begin
+                    { The value is known, but the numerator is still evaluated. }
+                    result:=internalstatements(statements);
+                    addstatement(statements,left);
+                    left:=nil;
+                    addstatement(statements,hp);
+                  end
+                else
+                  result:=hp;
                 exit;
               end;
+            if rv=identity then
+              exit(left.getcopy);
             if rv = 0 then
               begin
                 { if the node is derived from a generic const parameter
@@ -248,19 +272,18 @@ implementation
                  Message(cg_e_mod_only_defined_for_pos_quotient);
                  { recover }
                  tordconstnode(right).value := 1;
-               end
-            else if (rv=-identity) and
-              (nodetype=modn) then
-              begin
-                result:=cordconstnode.create(0,left.resultdef,true);
-                left:=nil;
-                exit;
-              end;
+               end;
             if (nodetype=divn) and (left.nodetype=divn) and is_constintnode(tmoddivnode(left).right) and
               { we need a type and the types must be consistent }
               assigned(resultdef) and
               (compare_defs(resultdef,left.resultdef,nothingn)=te_exact) then
               begin
+                { Combining divisors is optional. Do not introduce a
+                  constant overflow in an otherwise valid expression. }
+                lv:=rv*tordconstnode(tmoddivnode(left).right).value;
+                if lv.overflow or (lv<torddef(resultdef).low) or
+                   (lv>torddef(resultdef).high) then
+                  exit;
                 { re-use the current node so we get the result type right }
                 right:=caddnode.create_internal(muln,right,tmoddivnode(left).right.getcopy);
                 hp:=tmoddivnode(left).left.getcopy;
@@ -991,8 +1014,7 @@ implementation
               end;
             { '0 shl x' and '0 shr x' are 0 }
             if (lvalue=0) and
-               ((cs_opt_level4 in current_settings.optimizerswitches) or
-                not might_have_sideeffects(right)) then
+               not might_have_sideeffects(right,[mhs_exceptions]) then
               result:=cordconstnode.create(0,resultdef,true);
           end;
       end;

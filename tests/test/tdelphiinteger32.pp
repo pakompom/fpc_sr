@@ -132,6 +132,21 @@ begin
   Result := a * b;
 end;
 
+function CheckedUnsignedProduct(a, b: Cardinal): QWord;
+begin
+  Result := a * b;
+end;
+
+function CheckedWideQuotient(a, b: Int64): Int64;
+begin
+  Result := a div b;
+end;
+
+function CheckedAddLow(a: LongInt): LongInt;
+begin
+  Result := a + Low(LongInt);
+end;
+
 function CheckedSum(a, b: LongInt): Int64;
 begin
   Result := a + b;
@@ -256,5 +271,31 @@ begin
       if udelphiinteger32.DefaultProduct(65536, 65536) <> Int64(4294967296) then Halt(30);
       if RestoredProduct(65536, 65536) <> Int64(4294967296) then Halt(31);
     end;
+  Raised := False;
+  try
+    Value := CheckedUnsignedProduct(65536, 65536);
+  except
+    on EIntOverflow do Raised := True;
+  end;
+  if not Raised then Halt(34);
+  if CheckedUnsignedProduct(65535, 65535) <> 4294836225 then Halt(35);
+  if CheckedProduct(-1, 2147483647) <> -2147483647 then Halt(36);
+  Raised := False;
+  try
+    Value := CheckedWideQuotient(Low(Int64), -1);
+  except
+    on EIntOverflow do Raised := True;
+  end;
+  if not Raised then Halt(37);
+  if CheckedWideQuotient(Low(Int64), 1) <> Low(Int64) then Halt(38);
+  if CheckedWideQuotient(0, -1) <> 0 then Halt(39);
+  if CheckedAddLow(0) <> Low(LongInt) then Halt(40);
+  Raised := False;
+  try
+    Value := CheckedAddLow(-1);
+  except
+    on EIntOverflow do Raised := True;
+  end;
+  if not Raised then Halt(41);
   Writeln('Passed');
 end.

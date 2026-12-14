@@ -4082,6 +4082,14 @@ implementation
               else if is_ordinal(resultdef) and
                       not(convtype=tc_char_2_char) then
                 begin
+                   { An out-of-range implicit conversion in an inlined call
+                     must still raise its range error at runtime. }
+                   if forinline and (cs_check_range in localswitches) and
+                      ([nf_explicit,nf_absolute,nf_internal]*flags=[]) and
+                      is_integer(resultdef) and
+                      ((tordconstnode(left).value<torddef(resultdef).low) or
+                       (tordconstnode(left).value>torddef(resultdef).high)) then
+                     exit;
                    { replace the resultdef and recheck the range }
                    if ([nf_explicit,nf_absolute, nf_internal] * flags <> []) then
                      include(left.flags, nf_explicit)

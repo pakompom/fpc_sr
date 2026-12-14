@@ -1510,8 +1510,7 @@ const
                     result := PruneKeepLeft();
                   andn,muln:
                     begin
-                      if (cs_opt_level4 in current_settings.optimizerswitches) or
-                         not might_have_sideeffects(left) then
+                      if not might_have_sideeffects(left,[mhs_exceptions]) then
                         result:=cordconstnode.create(0,resultdef,true);
                     end
                   else

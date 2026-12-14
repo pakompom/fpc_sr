@@ -1167,10 +1167,15 @@ implementation
       begin
         { Delphi diagnoses overflowing constant arithmetic even with Q-.
           Optimizer folding instead retains the already chosen runtime width. }
-        if delphi32 and not forinline and assigned(def) and is_integer(def) and
-           (def.size=4) and
+        if assigned(def) and is_integer(def) and
            ((value<torddef(def).low) or (value>torddef(def).high)) then
-          Message(parser_e_arithmetic_operation_overflow);
+          begin
+            { A failing runtime check must remain catchable after inlining. }
+            if forinline and rangecheck then
+              exit(nil);
+            if delphi32 and not forinline and (def.size=4) then
+              Message(parser_e_arithmetic_operation_overflow);
+          end;
         if not forinline then
           result:=genintconstnode(value)
         else
@@ -1465,7 +1470,7 @@ implementation
             tinlinenode(n).may_have_sideeffect_norecurse
            ) or
            ((mhs_exceptions in pmhs_flags(arg)^) and
-            ((n.nodetype in [derefn,vecn,divn,slashn]) or
+            ((n.nodetype in [derefn,vecn,divn,modn,slashn]) or
              ((n.nodetype=subscriptn) and is_implicit_pointer_object_type(tsubscriptnode(n).left.resultdef)) or
              ((n.nodetype in [addn,subn,muln,unaryminusn]) and (n.localswitches*[cs_check_overflow,cs_check_range]<>[])) or
              { float operations could throw an exception }

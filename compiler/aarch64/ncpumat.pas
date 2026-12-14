@@ -63,7 +63,8 @@ implementation
     function taarch64moddivnode.pass_1: tnode;
       begin
         result:=inherited pass_1;
-        if not assigned(result) and not(node_not_zero(right)) then
+        if not assigned(result) and
+           (not node_not_zero(right) or needs_signed_div_check) then
           include(current_procinfo.flags,pi_do_call);
       end;
 
@@ -79,7 +80,6 @@ implementation
          largerresreg,
          resultreg  : tregister;
          hl         : tasmlabel;
-         overflowloc: tlocation;
          power      : longint;
          opsize     : tcgsize;
 
@@ -107,12 +107,7 @@ implementation
              cg.a_load_reg_reg(current_asmdata.CurrAsmList, opsize, opsize, numerator, resultreg)
            else if (tordconstnode(right).value = int64(-1)) then
              begin
-               // note: only in the signed case possible..., may overflow
-               if cs_check_overflow in current_settings.localswitches then
-                 cg.a_reg_alloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
-
-               current_asmdata.CurrAsmList.concat(setoppostfix(taicpu.op_reg_reg(A_NEG,
-                 resultreg,numerator),toppostfix(ord(cs_check_overflow in current_settings.localswitches)*ord(PF_S))));
+               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_NEG,resultreg,numerator));
              end
            else if isabspowerof2(tordconstnode(right).value,power) then
              begin
@@ -160,27 +155,19 @@ implementation
 
        procedure genOverflowCheck;
          begin
-           { in case of overflow checking, also check for low(int64) div (-1)
-             (no hardware support for this either) }
-           if (cs_check_overflow in current_settings.localswitches) and
-              (left.resultdef.typ=orddef) and
-              (torddef(left.resultdef).ordtype=s64bit) and
-              (right.nodetype<>ordconstn) then
-             begin
-               { num=8000... and div=ffff... <=>
-                 (num xor 8000...) or not(div) = 0
-                 (and we have the "orn" operation, which performs "or not(...)") }
-               tmpreg:=hlcg.getintregister(current_asmdata.CurrAsmList,left.resultdef);
-               hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_XOR,left.resultdef,low(int64),numerator,tmpreg);
-               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_ORN,
-                 tmpreg,tmpreg,divider));
-               current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,tmpreg,0));
-               { now the zero/equal flag is set in case we divided low(int64) by
-                 (-1) }
-               location_reset(overflowloc,LOC_FLAGS,OS_NO);
-               overflowloc.resflags:=F_EQ;
-               cg.g_overflowcheck_loc(current_asmdata.CurrAsmList,location,resultdef,overflowloc);
-             end;
+           { SDIV silently returns MinInt for MinInt/-1. }
+           if not needs_signed_div_check then
+             exit;
+           current_asmdata.getjumplabel(hl);
+           if right.nodetype<>ordconstn then
+             cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opsize,OC_NE,-1,divider,hl);
+           cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opsize,OC_NE,
+             torddef(resultdef).low.svalue,numerator,hl);
+           if cs_check_overflow in current_settings.localswitches then
+             cg.a_call_name(current_asmdata.CurrAsmList,'FPC_OVERFLOW',false)
+           else
+             cg.a_call_name(current_asmdata.CurrAsmList,'FPC_DIVBYZERO',false);
+           cg.a_label(current_asmdata.CurrAsmList,hl);
          end;
 
       begin
@@ -210,7 +197,7 @@ implementation
               (tordconstnode(right).value=int64(-1)) or
               isabspowerof2(tordconstnode(right).value,power)) then
               begin
-
+                genOverflowCheck;
                 if (nodetype=modn) and
                   ((tordconstnode(right).value = 1) or (tordconstnode(right).value = int64(-1))) then
                   begin
@@ -273,54 +260,18 @@ implementation
                         else
                           begin
                             largerresreg := newreg(getregtype(resultreg), getsupreg(resultreg), R_SUBWHOLE);
-                            largernumreg := newreg(getregtype(numerator), getsupreg(numerator), R_SUBWHOLE);
-                            { the full 64 bit product of the two signed 32 bit values is needed }
+                            { Use the high word of the signed 32 x 32 product. }
                             current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SMULL,largerresreg,resultreg,numerator));
-                            expandword := True; { Merge the shift operation with something below }
+                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_ASR,largerresreg,largerresreg,32));
                           end;
 
-                        { Store divisor for later (and executed at the same time as the multiplication) }
-                        if nodetype=modn then
-                          begin
-                            divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                            cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,dividend,divider);
-                          end;
-
-                        { add or subtract dividend }
+                        { Correct the signed reciprocal and shift. }
                         if (dividend > 0) and (reciprocal_signed < 0) then
-                          begin
-                            if expandword then
-                              begin
-                                shifterop.shiftmode := SM_ASR;
-                                shifterop.shiftimm := 32;
-                                expandword := False;
-                                current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_ADD,largerresreg,largernumreg,largerresreg,shifterop));
-                              end
-                            else
-                              current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_ADD,resultreg,resultreg,numerator));
-                          end
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_ADD,resultreg,resultreg,numerator))
                         else if (dividend < 0) and (reciprocal_signed > 0) then
-                          begin
-                            if expandword then
-                              begin
-                                { We can't append LSR to the SUB below because it's on the wrong operand }
-                                expandword := False;
-                                current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_ASR,largerresreg,largerresreg,32));
-                              end;
-
-                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SUB,resultreg,resultreg,numerator));
-                          end
-                        else if expandword then
-                          Inc(shift,32);
-
-                        { shift if necessary }
-                        if (shift <> 0) then
-                          begin
-                            if expandword then
-                              current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_ASR,largerresreg,largerresreg,shift))
-                            else
-                              current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_ASR,resultreg,resultreg,shift));
-                          end;
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SUB,resultreg,resultreg,numerator));
+                        if shift<>0 then
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_ASR,resultreg,resultreg,shift));
 
                         { extract and add the sign bit }
                         shifterop.shiftmode := SM_LSR;

@@ -662,10 +662,12 @@ begin
           HasDoReload:=true;
           if not tppumodule(m).canreload(firstwaiting,true) then
             begin
-              { If a compiled implementation needs a missing interface,
-                restarting this source can expose its own interface to the
-                cycle. Try once per unit before the general fallback. }
-              if (m.state=ms_compiled_waitcrc) and (m.compilecount=1) and
+              { A resolved implementation can be blocked on an interface
+                that depends on this unit. Rebuild just the blocked unit
+                to expose its interface again. A PPU can be discarded once,
+                and a compiled source gets at most one targeted restart. }
+              if ((m.fromppu and m.sources_avail) or
+                  ((m.state=ms_compiled_waitcrc) and (m.compilecount=1))) and
                   not m.findusedunit(firstwaiting).in_interface then
                 begin
                   recompile_module(m);

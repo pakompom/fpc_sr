@@ -145,11 +145,13 @@ const
         inherited generatelib;
         if tlinkerandroid(Linker).FJNIOnLoadName = '' then
           exit;
-        // If JNI_OnLoad is exported, export a system proxy function instead
+        { LLVM uses a linker alias to the RTL proxy below. }
+{$ifndef llvm}
         create_hlcodegen(nil);
         new_section(current_asmdata.asmlists[al_procedures],sec_code,'',0);
         hlcg.g_external_wrapper(current_asmdata.asmlists[al_procedures],nil,SJNI_OnLoad,'FPC_JNI_ON_LOAD_PROXY',true);
         destroy_hlcodegen;
+{$endif}
         exportedsymnames.insert(SJNI_OnLoad);
       end;
 
@@ -169,8 +171,13 @@ var
 begin
   with Info do
    begin
-     { Specify correct max-page-size and common-page-size to prevent big gaps between sections in resulting executable }
-     s:='ld -z max-page-size=0x1000 -z common-page-size=0x1000 -z noexecstack -z now -z relro --build-id $OPT -L. -T $RES -o $EXE';
+     { Keep LLD output usable on Android devices with 16 KiB pages.
+       Explicit page sizes in $OPT still take precedence. }
+     if cs_link_lld in current_settings.globalswitches then
+       s:='ld -z max-page-size=0x4000 -z common-page-size=0x4000'
+     else
+       s:='ld -z max-page-size=0x1000 -z common-page-size=0x1000';
+     s:=s+' -z noexecstack -z now -z relro --build-id $OPT -L. -T $RES -o $EXE';
      ExeCmd[1]:=s + ' --entry=_start';
      DllCmd[1]:=s + ' -shared -soname $SONAME';
      DllCmd[2]:='strip --strip-unneeded $EXE';
@@ -362,6 +369,11 @@ begin
       // Define different aliases for normal and JNI libraries
       if FJNIOnLoadName <> '' then
         begin
+{$ifdef llvm}
+          { The proxy initializes the library before calling the user export.
+            A synthetic LLVM wrapper would require a procedure definition. }
+          add(SJNI_OnLoad+' = FPC_JNI_ON_LOAD_PROXY;');
+{$endif}
           s:=FJNIOnLoadName;
           s1:='FPC_JNI_LIB_MAIN_ANDROID';
         end
@@ -470,6 +482,9 @@ begin
       for i:=1 to 3 do
         begin
           SplitBinCmd(Info.ExtDbgCmd[i],binstr,cmdstr);
+          { Current NDKs ship llvm-objcopy and llvm-strip. }
+          if (utilsprefix='') and (cs_link_lld in current_settings.globalswitches) then
+            binstr:='llvm-'+binstr;
           Replace(cmdstr,'$EXE',maybequoted(outname));
           Replace(cmdstr,'$DBGFN',maybequoted(extractfilename(current_module.dbgfilename)));
           Replace(cmdstr,'$DBG',maybequoted(current_module.dbgfilename));

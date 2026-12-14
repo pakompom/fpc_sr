@@ -422,7 +422,7 @@ implementation
             is_integer(ld) and is_integer(rd) and
             (ld.size<=4) and (rd.size<=4) then
            begin
-             nd:=torddef(delphi_integer_arithmetic_type(left,right));
+             nd:=torddef(delphi_integer_arithmetic_type(left,right,self));
              inserttypeconv(left,nd);
              inserttypeconv(right,nd);
              resultdef:=nd;
@@ -540,13 +540,16 @@ implementation
                delphi_intsize:=0;
              result:=delphi_order_math(self,(delphi_integer_size(self)<>8) and
                (delphi_source_demand(left)>=delphi_source_demand(right)));
-             if assigned(result) then
-               exit;
            end;
 
-         result:=simplify(false);
+         if not assigned(result) then
+           result:=simplify(false);
          if assigned(result) then
-           exit;
+           begin
+             if tnf_delphi_nonnegative in transientflags then
+               include(result.transientflags,tnf_delphi_nonnegative);
+             exit;
+           end;
 
          { Dividing two scaled values cancels both scales, whereas the
            remainder retains the scale of the dividend. Internal divisions
@@ -1288,9 +1291,9 @@ implementation
          if (cs_delphi_integer32 in localswitches) and
             is_integer(left.resultdef) and (left.resultdef.size<=4) then
            begin
-             resultdef:=delphi_integer_arithmetic_type(left,left);
+             resultdef:=delphi_integer_arithmetic_type(left,left,self);
              { Negating Cardinal needs a signed type covering its full range. }
-             if resultdef=u32inttype then
+             if (resultdef=u32inttype) and (left.resultdef.size=4) then
                resultdef:=s64inttype;
              inserttypeconv(left,resultdef);
              result:=simplify(false);

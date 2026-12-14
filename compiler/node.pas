@@ -269,6 +269,9 @@ interface
            storage, the pointer to its control block, and not the interface
            it names }
          tnf_weak_ref_slot,
+         { During expression type checking a Delphi Integer intermediate
+           may still carry the unsigned range of two small operands. }
+         tnf_delphi_nonnegative,
 
          { internal flag to indicate that this node has been removed from the tree or must otherwise not be
            execute.  Running it through firstpass etc. will raise an internal error }

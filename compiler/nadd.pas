@@ -2544,6 +2544,12 @@ const
                       ltn,
                       gtn:
                         begin
+                          { A zero folded from a runtime operand must not
+                            turn e.g. Cardinal c-c-1 into an overflowing
+                            source constant during parent typechecking. }
+                          if (cs_delphi_integer32 in localswitches) and
+                             (nodetype in [subn,xorn]) and not forinline then
+                            exit;
                           result:=cordconstnode.create(0,resultdef,true);
                           exit;
                         end;
@@ -2789,6 +2795,8 @@ const
         typecheckpass(left);
         typecheckpass(right);
         result:=pass_typecheck_internal;
+        if assigned(result) and (tnf_delphi_nonnegative in transientflags) then
+          include(result.transientflags,tnf_delphi_nonnegative);
       end;
 
 
@@ -3469,15 +3477,17 @@ const
                    end;
                end
              { Delphi arithmetic uses a 32-bit minimum even on 64-bit targets.
-               Mixed-sign OR/XOR otherwise widen to the target native size
-               before the next arithmetic operation. }
+               Mixed-sign OR/XOR otherwise widen to the target native size.
+               For AND, retain the existing full-width mask rules. }
              else if (cs_delphi_integer32 in localswitches) and
                      ((nodetype in [addn,subn,muln]) or
-                      ((nodetype in [orn,xorn]) and (is_signed(ld)<>is_signed(rd)))) and
+                      (((nodetype in [orn,xorn]) or
+                        ((nodetype=andn) and (ld.size<4) and (rd.size<4))) and
+                       (is_signed(ld)<>is_signed(rd)))) and
                      is_integer(ld) and is_integer(rd) and
                      (ld.size<=4) and (rd.size<=4) then
                begin
-                 nd:=delphi_integer_arithmetic_type(left,right);
+                 nd:=delphi_integer_arithmetic_type(left,right,self);
                  inserttypeconv(left,nd);
                  inserttypeconv(right,nd);
                end

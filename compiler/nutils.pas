@@ -109,9 +109,9 @@ interface
     { Delphi promotes arithmetic to at least 32 bits, using the common range
       of its operands. Returns nil when either operand has an explicit wider
       type: Int64, NativeInt, pointer-sized integers and Currency keep their
-      existing rules. Constants contribute their value, not an artificial
-      signed range inferred from their smallest storage type. }
-    function delphi_integer_arithmetic_type(left,right: tnode): tdef;
+      existing rules. Untyped constants contribute their value. An explicit
+      cast still contributes the full range of the chosen integer type. }
+    function delphi_integer_arithmetic_type(left,right: tnode; operation: tnode = nil): tdef;
 
     { returns true if n is only a tree of administrative nodes
       containing no code }
@@ -1183,7 +1183,23 @@ implementation
       end;
 
 
-    function delphi_integer_arithmetic_type(left,right: tnode): tdef;
+    function delphi_integer_arithmetic_type(left,right: tnode; operation: tnode): tdef;
+      procedure operand_range(p:tnode; out l,h:tconstexprint);
+        begin
+          if is_constintnode(p) and not (nf_explicit in p.flags) then
+            begin
+              l:=tordconstnode(p).value;
+              h:=l;
+            end
+          else
+            begin
+              l:=torddef(p.resultdef).low;
+              h:=torddef(p.resultdef).high;
+              if (tnf_delphi_nonnegative in p.transientflags) and not (nf_explicit in p.flags) then
+                l:=0;
+            end;
+        end;
+
       var
         llow,lhigh,rlow,rhigh: tconstexprint;
       begin
@@ -1191,25 +1207,21 @@ implementation
         if not is_integer(left.resultdef) or not is_integer(right.resultdef) or
            (left.resultdef.size>4) or (right.resultdef.size>4) then
           exit;
-        if is_constintnode(left) then
+        operand_range(left,llow,lhigh);
+        operand_range(right,rlow,rhigh);
+        { Byte + Byte selects the Integer overload and permits signed
+          subtraction. Scaling the same sum past MaxInt uses Cardinal.
+          Keep that distinction only until its parent is typechecked. }
+        if assigned(operation) and (llow>=0) and (rlow>=0) and
+           (operation.nodetype in [addn,muln,divn,modn,unaryminusn,andn,orn,xorn]) and
+           not (is_constintnode(left) and is_constintnode(right)) then
           begin
-            llow:=tordconstnode(left).value;
-            lhigh:=llow;
-          end
-        else
-          begin
-            llow:=torddef(left.resultdef).low;
-            lhigh:=torddef(left.resultdef).high;
-          end;
-        if is_constintnode(right) then
-          begin
-            rlow:=tordconstnode(right).value;
-            rhigh:=rlow;
-          end
-        else
-          begin
-            rlow:=torddef(right.resultdef).low;
-            rhigh:=torddef(right.resultdef).high;
+            if (lhigh>high(longint)) or (rhigh>high(longint)) or
+               (operation.nodetype=unaryminusn) or
+               ((operation.nodetype=addn) and (lhigh+rhigh>high(longint))) or
+               ((operation.nodetype=muln) and (lhigh*rhigh>high(longint))) then
+              exit(u32inttype);
+            include(operation.transientflags,tnf_delphi_nonnegative);
           end;
         if (llow>=low(longint)) and (rlow>=low(longint)) and
            (lhigh<=high(longint)) and (rhigh<=high(longint)) then

@@ -129,11 +129,42 @@ begin
   Wide := (y or 2) + 1;
   if Wide <> 0 then Halt(43);
   Wide := (z or 2) * 100000000;
-  if Wide <> -269803776 then Halt(44);
+  if Wide <> 4025163520 then Halt(44);
   Wide := (y xor 2) + 3;
   if Wide <> 0 then Halt(45);
   Wide := (Int64(y) or 2) + 1;
   if Wide <> 4294967296 then Halt(46);
+  Wide := (z xor 2) * 100000000;
+  if Wide <> 3825163520 then Halt(47);
+  Wide := (z and 255) * 100000000;
+  if Wide <> 4025163520 then Halt(48);
+  Wide := (z or 2) - 300;
+  if Wide <> -45 then Halt(49);
+  Wide := y - y - 1;
+  if Wide <> 4294967295 then Halt(50);
+end;
+
+{ Delphi 2007 keeps a positive intermediate in the Integer overload
+  range, yet scales it as unsigned when the product may exceed MaxInt. }
+procedure CheckSmallUnsigned(a, b: Byte; w: Word);
+var Wide: Int64;
+begin
+  Wide := (a + b) * 100000000;
+  if Wide <> 4125163520 then Halt(51);
+  Wide := (a + b) - 300;
+  if Wide <> -44 then Halt(52);
+  Wide := w * 100000000;
+  if Wide <> 4025163520 then Halt(53);
+  Wide := a * Integer(100000000);
+  if Wide <> -269803776 then Halt(54);
+  Wide := a * Cardinal(100000000);
+  if Wide <> 4025163520 then Halt(55);
+  Wide := -a;
+  if Wide <> 4294967041 then Halt(56);
+  Wide := (a mod 256) - 300;
+  if Wide <> -45 then Halt(57);
+  Wide := (a div 1) * 100000000;
+  if Wide <> 4025163520 then Halt(58);
 end;
 
 function Bitwise(a, b: LongInt): Int64;
@@ -313,5 +344,6 @@ begin
   end;
   if not Raised then Halt(41);
   CheckMasks(-1, High(Cardinal), 255);
+  CheckSmallUnsigned(255, 1, 255);
   Writeln('Passed');
 end.

@@ -2191,13 +2191,8 @@ const
           not (tinlinenode(lefttarget).left.resultdef.typ in [undefineddef,errordef]) and
           not (tinlinenode(righttarget).left.resultdef.typ in [undefineddef,errordef]) then
           begin
-            ld:=tinlinenode(lefttarget).left.resultdef;
-            rd:=tinlinenode(righttarget).left.resultdef;
-            { Source-only aliases retain the target type's RTTI identity. }
-            if (df_source_extended in ld.defoptions) and assigned(ld.typesym) then
-              ld:=ttypesym(ld.typesym).typedef;
-            if (df_source_extended in rd.defoptions) and assigned(rd.typesym) then
-              rd:=ttypesym(rd.typesym).typedef;
+            ld:=resolve_extended_alias(tinlinenode(lefttarget).left.resultdef);
+            rd:=resolve_extended_alias(tinlinenode(righttarget).left.resultdef);
             case nodetype of
               equaln:
                 result:=cordconstnode.create(ord(ld=rd),resultdef,false);

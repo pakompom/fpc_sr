@@ -42,6 +42,10 @@ interface
     {# Returns true, if definition defines an ordinal type }
     function is_ordinal(def : tdef) : boolean;
 
+    { Resolve only for type comparison and RTTI. Source scheduling needs
+      to distinguish Extended even when its target type is Double. }
+    function resolve_extended_alias(def: tdef): tdef; inline;
+
     { Storage layout in the Delphi 2007 Win32 source model. This is metadata
       for operand scheduling only, never an ABI/layout override. A negative
       size denotes a type not covered by the retained source layout. }
@@ -445,6 +449,16 @@ implementation
        symtable, // search_system_type
        symsym,
        cpuinfo;
+
+    function resolve_extended_alias(def: tdef): tdef;
+      begin
+        { A distinct "type Extended" points back to itself. }
+        if (df_source_extended in def.defoptions) and assigned(def.typesym) then
+          result:=ttypesym(def.typesym).typedef
+        else
+          result:=def;
+      end;
+
 
     procedure delphi32_layout(def:tdef;out size:int64;out alignment:shortint);
       var

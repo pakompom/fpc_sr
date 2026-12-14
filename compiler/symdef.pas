@@ -3978,14 +3978,12 @@ implementation
 
 
     function tfloatdef.rtti_mangledname(rt:trttitype):TSymStr;
+      var
+        target: tdef;
       begin
-        { A source-only alias shares its ordinary target type's RTTI. In
-          particular, Extended and Double remain identical on targets where
-          they have the same representation. A distinct "type Extended"
-          declaration gets its own typesym and retains its separate RTTI. }
-        if (df_source_extended in defoptions) and assigned(typesym) and
-           (ttypesym(typesym).typedef<>self) then
-          result:=tstoreddef(ttypesym(typesym).typedef).rtti_mangledname(rt)
+        target:=resolve_extended_alias(self);
+        if target<>self then
+          result:=tstoreddef(target).rtti_mangledname(rt)
         else
           result:=inherited rtti_mangledname(rt);
       end;

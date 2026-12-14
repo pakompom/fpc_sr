@@ -84,9 +84,11 @@ interface
 
         procedure enum_membersyms_callback(p:TObject;arg:pointer);
 
-        procedure collect_llvmins_info(deftypelist: tasmlist; p: taillvm);
-        procedure collect_tai_info(deftypelist: tasmlist; p: tai);
-        procedure collect_asmlist_info(deftypelist, asmlist: tasmlist);
+        { True if the instruction or one of its nested operands may require
+          a conversion after all symbol definitions are known. }
+        function collect_llvmins_info(p: taillvm): boolean;
+        function collect_tai_info(p: tai): boolean;
+        procedure collect_asmlist_info(asmlist: tasmlist; pending: tfplist);
 
         procedure insert_llvmins_typeconversions(toplevellist: tasmlist; p: taillvm);
         procedure insert_typedconst_typeconversion(toplevellist: tasmlist; p: tai_abstracttypedconst);
@@ -256,23 +258,25 @@ implementation
       end;
 
 
-    procedure TLLVMTypeInfo.collect_llvmins_info(deftypelist: tasmlist; p: taillvm);
+    function TLLVMTypeInfo.collect_llvmins_info(p: taillvm): boolean;
       var
         opidx, paraidx: longint;
         callpara: pllvmcallpara;
       begin
+        result:=p.llvmopcode in [la_call,la_invoke];
         for opidx:=0 to p.ops-1 do
           case p.oper[opidx]^.typ of
             top_def:
               record_def(p.oper[opidx]^.def);
             top_tai:
-              collect_tai_info(deftypelist,p.oper[opidx]^.ai);
+              result:=collect_tai_info(p.oper[opidx]^.ai) or result;
             top_ref:
               begin
                 if (p.llvmopcode<>la_br) and
                    assigned(p.oper[opidx]^.ref^.symbol) and
                    (p.oper[opidx]^.ref^.symbol.bind<>AB_TEMP) then
                   begin
+                    result:=true;
                     if (opidx=4) and
                        (p.llvmopcode in [la_call,la_invoke]) then
                       record_asmsym_def(p.oper[opidx]^.ref^.symbol,tpointerdef(p.oper[3]^.def).pointeddef,false)
@@ -287,7 +291,7 @@ implementation
                   callpara:=pllvmcallpara(p.oper[opidx]^.paras[paraidx]);
                   record_def(callpara^.def);
                   if callpara^.val.typ=top_tai then
-                    collect_tai_info(deftypelist,callpara^.val.ai);
+                    collect_tai_info(callpara^.val.ai);
                 end;
             else
               ;
@@ -295,10 +299,11 @@ implementation
       end;
 
 
-    procedure TLLVMTypeInfo.collect_tai_info(deftypelist: tasmlist; p: tai);
+    function TLLVMTypeInfo.collect_tai_info(p: tai): boolean;
       var
         value: tai_abstracttypedconst;
       begin
+        result:=false;
         if not assigned(p) then
           exit;
         case p.typ of
@@ -310,19 +315,21 @@ implementation
           ait_llvmdecl:
             begin
               record_asmsym_def(taillvmdecl(p).namesym,taillvmdecl(p).def,true);
-              collect_asmlist_info(deftypelist,taillvmdecl(p).initdata);
+              collect_asmlist_info(taillvmdecl(p).initdata,nil);
+              result:=true;
             end;
           ait_llvmins:
-            collect_llvmins_info(deftypelist,taillvm(p));
+            result:=collect_llvmins_info(taillvm(p));
           ait_typedconst:
             begin
+              result:=true;
               record_def(tai_abstracttypedconst(p).def);
               case tai_abstracttypedconst(p).adetyp of
                 tck_simple:
-                  collect_tai_info(deftypelist,tai_simpletypedconst(p).val);
+                  collect_tai_info(tai_simpletypedconst(p).val);
                 tck_array,tck_record:
                   for value in tai_aggregatetypedconst(p) do
-                    collect_tai_info(deftypelist,value);
+                    collect_tai_info(value);
               end;
             end;
           else
@@ -331,7 +338,7 @@ implementation
       end;
 
 
-    procedure TLLVMTypeInfo.collect_asmlist_info(deftypelist, asmlist: tasmlist);
+    procedure TLLVMTypeInfo.collect_asmlist_info(asmlist: tasmlist; pending: tfplist);
       var
         hp: tai;
       begin
@@ -340,7 +347,8 @@ implementation
         hp:=tai(asmlist.first);
         while assigned(hp) do
           begin
-            collect_tai_info(deftypelist,hp);
+            if collect_tai_info(hp) and assigned(pending) then
+              pending.add(hp);
             hp:=tai(hp.next);
           end;
       end;
@@ -713,6 +721,7 @@ implementation
         def: tdef;
         i: longint;
         hal: tasmlisttype;
+        pending: array[tasmlisttype] of tfplist;
       begin
         if cs_no_regalloc in current_settings.globalswitches then
           exit;
@@ -734,10 +743,14 @@ implementation
         if assigned(current_module.localsymtable) then
           write_symtable_procdefs(current_asmdata.asmlists[al_start],current_module.localsymtable);
 
-        { process all llvm instructions, part of flagging all required tdefs }
+        { Preserve list and instruction order, but only revisit declarations,
+          constants and instructions with possible symbol references. }
         for hal:=low(TasmlistType) to high(TasmlistType) do
           if hal<>al_start then
-            collect_asmlist_info(current_asmdata.asmlists[al_start],current_asmdata.asmlists[hal]);
+            begin
+              pending[hal]:=tfplist.create;
+              collect_asmlist_info(current_asmdata.asmlists[hal],pending[hal]);
+            end;
 
         { Resolve aliases in encounter order once all declarations are known,
           without walking every instruction again. }
@@ -746,9 +759,11 @@ implementation
         { and insert the necessary type conversions }
         for hal:=low(TasmlistType) to high(TasmlistType) do
           if hal<>al_start then
-            insert_asmlist_typeconversions(
-              current_asmdata.asmlists[hal],
-              current_asmdata.asmlists[hal]);
+            begin
+              for i:=0 to pending[hal].count-1 do
+                insert_tai_typeconversions(current_asmdata.asmlists[hal],tai(pending[hal][i]));
+              pending[hal].free;
+            end;
 
         { write all used defs }
         write_defs_to_write;

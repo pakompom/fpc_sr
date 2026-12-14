@@ -30,7 +30,7 @@ interface
     uses
       cclasses,
       globtype,globals,systems,
-      aasmbase,aasmtai,aasmdata,
+      aasmbase,aasmtai,aasmdata,symtype,
       assemble,
       aasmllvm, aasmllvmmetadata;
 
@@ -111,8 +111,14 @@ interface
        protected
         owner: TLLVMAssember;
 
-        function getopcodestr(hp: taillvm): TSymStr;
-        function getopstr(const o:toper; refwithalign: boolean) : TSymStr;
+        { Type names remain fixed while writing the module. }
+        typenames: array[0..255] of record
+          key: tdef;
+          value: TSymStr;
+        end;
+        procedure writetype(def: tdef);
+        procedure writeopcode(hp: taillvm);
+        procedure writeoper(const o:toper; refwithalign: boolean);
         procedure writetaioper(ai: tai);
         procedure writeparas(const paras: tfplist; asmblock: boolean);
         procedure WriteAsmRegisterAllocationClobbers(list: tasmlist);
@@ -277,18 +283,28 @@ implementation
  {                        LLVM Instruction writer                             }
  {****************************************************************************}
 
+    { LLVM temporaries start at low numbers in every routine. Their names
+      depend only on the register class and number, except for metadata. }
+    var
+      regnames: array[tregistertype,0..1023] of ansistring;
+
     function getregisterstring(reg: tregister): ansistring;
+      var
+        rt: tregistertype;
+        sr: tsuperregister;
       begin
-        if getregtype(reg)=R_METADATAREGISTER then
-          result:='!"'+tllvmmetadata.getregstring(reg)+'"'
+        rt:=getregtype(reg);
+        if rt=R_METADATAREGISTER then
+          exit('!"'+tllvmmetadata.getregstring(reg)+'"');
+        sr:=getsupreg(reg);
+        if (sr<=high(regnames[rt])) and (regnames[rt,sr]<>'') then
+          exit(regnames[rt,sr]);
+        if rt=R_TEMPREGISTER then
+          result:='%tmp.'+tostr(sr)
         else
-          begin
-            if getregtype(reg)=R_TEMPREGISTER then
-              result:='%tmp.'
-            else
-              result:='%reg.'+tostr(byte(getregtype(reg)))+'_';
-            result:=result+tostr(getsupreg(reg));
-          end;
+          result:='%reg.'+tostr(byte(rt))+'_'+tostr(sr);
+        if sr<=high(regnames[rt]) then
+          regnames[rt,sr]:=result;
       end;
 
 
@@ -300,7 +316,6 @@ implementation
 
     function getreferencestring(var ref : treference; withalign: boolean) : ansistring;
       begin
-        result:='';
         if assigned(ref.relsymbol) or
            (assigned(ref.symbol) and
             (ref.base<>NR_NO)) or
@@ -322,11 +337,11 @@ implementation
             internalerror(2013060203);
           end;
          if ref.base<>NR_NO then
-           result:=result+getregisterstring(ref.base)
+           result:=getregisterstring(ref.base)
          else if assigned(ref.symbol) then
-           result:=result+LlvmAsmSymName(ref.symbol)
+           result:=LlvmAsmSymName(ref.symbol)
          else
-           result:=result+'null';
+           result:='null';
          if withalign then
            result:=result+getreferencealignstring(ref);
       end;
@@ -355,7 +370,7 @@ implementation
              begin
                owner.writer.AsmWrite('metadata ')
              end;
-           owner.writer.AsmWrite(llvmencodetypename(para^.def));
+           writetype(para^.def);
            if para^.valueext<>lve_none then
              owner.writer.AsmWrite(llvmvalueextension2str[para^.valueext]);
            if lcp_inreg in para^.flags then
@@ -445,75 +460,64 @@ implementation
 {$endif cpuextended}
 
 
-   function TLLVMInstrWriter.getopstr(const o:toper; refwithalign: boolean) : TSymStr;
+   procedure TLLVMInstrWriter.writetype(def: tdef);
+     begin
+       with typenames[(ptruint(def) shr 4) and high(typenames)] do
+         begin
+           if key<>def then
+             begin
+               key:=def;
+               value:=llvmencodetypename(def);
+             end;
+           owner.writer.AsmWrite(value);
+         end;
+     end;
+
+
+   procedure TLLVMInstrWriter.writeoper(const o:toper; refwithalign: boolean);
      begin
        case o.typ of
          top_reg:
-           getopstr:=getregisterstring(o.reg);
+           owner.writer.AsmWrite(getregisterstring(o.reg));
          top_const:
-           getopstr:=tostr(int64(o.val));
+           owner.writer.AsmWrite(tostr(int64(o.val)));
          top_ref:
            if o.ref^.refaddr=addr_full then
              begin
-               getopstr:='';
                if assigned(o.ref^.symbol) then
-                 getopstr:=LlvmAsmSymName(o.ref^.symbol)
+                 owner.writer.AsmWrite(LlvmAsmSymName(o.ref^.symbol))
                else
-                 getopstr:='null';
+                 owner.writer.AsmWrite('null');
                if o.ref^.offset<>0 then
                  internalerror(2013060202);
              end
            else
-             getopstr:=getreferencestring(o.ref^,refwithalign);
+             owner.writer.AsmWrite(getreferencestring(o.ref^,refwithalign));
          top_def:
-           begin
-             getopstr:=llvmencodetypename(o.def);
-           end;
+           writetype(o.def);
          top_cond:
-           begin
-             getopstr:=llvm_cond2str[o.cond];
-           end;
+           owner.writer.AsmWrite(llvm_cond2str[o.cond]);
          top_fpcond:
-           begin
-             getopstr:=llvm_fpcond2str[o.fpcond];
-           end;
-         top_single,
+           owner.writer.AsmWrite(llvm_fpcond2str[o.fpcond]);
+         { LLVM requires hexadecimal forms for both float and double to use
+           the double-precision representation, most significant digit first. }
+         top_single:
+           owner.writer.AsmWrite(llvmdoubletostr(o.sval));
          top_double:
-           begin
-             { "When using the hexadecimal form, constants of types half,
-               float, and double are represented using the 16-digit form shown
-               above (which matches the IEEE754 representation for double)"
-
-               And always in big endian form (sign bit leftmost)
-             }
-             if o.typ=top_double then
-               result:=llvmdoubletostr(o.dval)
-             else
-               result:=llvmdoubletostr(o.sval)
-           end;
+           owner.writer.AsmWrite(llvmdoubletostr(o.dval));
          top_para:
-           begin
-             writeparas(o.paras,false);
-             result:='';
-           end;
+           writeparas(o.paras,false);
          top_tai:
-           begin
-             if assigned(o.ai) then
-               begin
-                 writetaioper(o.ai);
-               end;
-             result:='';
-           end;
+           if assigned(o.ai) then
+             writetaioper(o.ai);
 {$ifdef cpuextended}
          top_extended80:
-           begin
-             result:=llvmextendedtostr(o.eval);
-           end;
+           owner.writer.AsmWrite(llvmextendedtostr(o.eval));
 {$endif cpuextended}
          top_undef:
-           result:='undef';
+           owner.writer.AsmWrite('undef');
          top_callingconvention:
-           result:=llvm_callingconvention_name(o.callingconvention);
+           owner.writer.AsmWrite(llvm_callingconvention_name(o.callingconvention));
          else
            internalerror(2013060227);
        end;
@@ -552,12 +556,24 @@ implementation
   procedure TLLVMInstrWriter.WriteInstruction(hp: tai);
     var
       op: tllvmop;
-      tmpstr,
-      sep: TSymStr;
+      tmpstr: TSymStr;
+      sep: string[2];
       i, opstart: longint;
       nested: boolean;
       opdone,
       done: boolean;
+
+      procedure writeresult(withalign: boolean);
+        begin
+          nested:=(taillvm(hp).oper[0]^.typ=top_reg) and
+                  (taillvm(hp).oper[0]^.reg=NR_NO);
+          if not nested then
+            begin
+              writeoper(taillvm(hp).oper[0]^,withalign);
+              owner.writer.AsmWrite(' = ');
+            end;
+        end;
+
     begin
       op:=taillvm(hp).llvmopcode;
       { we write everything immediately rather than adding it into a string,
@@ -586,9 +602,9 @@ implementation
 {$else}
             owner.writer.AsmWrite('invoke void asm sideeffect unwind "nop", "~{memory},~{dirflag},~{fpsr},~{flags}"() to ');
 {$endif}
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,false));
+            writeoper(taillvm(hp).oper[0]^,false);
             owner.writer.AsmWrite(' unwind ');
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[1]^,false));
+            writeoper(taillvm(hp).oper[1]^,false);
             done:=true;
           end;
 {$ifdef wasm32}
@@ -599,7 +615,7 @@ implementation
               shared finally blocks, exits, and nested exception regions.
               Pascal class matching is performed by the RTL, so a single
               catch-all clause avoids the C++ LSDA/personality ABI. }
-            tmpstr:=getopstr(taillvm(hp).oper[0]^,false);
+            tmpstr:=getregisterstring(taillvm(hp).oper[0]^.reg);
             delete(tmpstr,1,1);
             owner.writer.AsmWriteln('%wasm.cs.'+tmpstr+' = catchswitch within none [label %wasm.catch.'+tmpstr+'] unwind to caller');
             owner.writer.AsmWriteln('wasm.catch.'+tmpstr+':');
@@ -634,13 +650,9 @@ implementation
         la_load,
         la_getelementptr:
           begin
-            if (taillvm(hp).oper[0]^.typ<>top_reg) or
-               (taillvm(hp).oper[0]^.reg<>NR_NO) then
-              owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,false)+' = ')
-            else
-              nested:=true;
+            writeresult(false);
             opstart:=1;
-            owner.writer.AsmWrite(getopcodestr(taillvm(hp)));
+            writeopcode(taillvm(hp));
             opdone:=true;
             if nested then
               owner.writer.AsmWrite(' (')
@@ -652,7 +664,8 @@ implementation
           end;
         la_atomicrmw:
           begin
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,false)+' = atomicrmw ');
+            writeoper(taillvm(hp).oper[0]^,false);
+            owner.writer.AsmWrite(' = atomicrmw ');
             case tllvmatomicop(taillvm(hp).oper[4]^.val) of
               lao_add: owner.writer.AsmWrite('add ');
               lao_sub: owner.writer.AsmWrite('sub ');
@@ -720,7 +733,7 @@ implementation
             if taillvm(hp).oper[1]^.reg<>NR_NO then
               owner.writer.AsmWrite(getregisterstring(taillvm(hp).oper[1]^.reg)+' = ');
             opstart:=2;
-            owner.writer.AsmWrite(getopcodestr(taillvm(hp)));
+            writeopcode(taillvm(hp));
             tmpstr:=llvm_callingconvention_name(taillvm(hp).oper[2]^.callingconvention);
             if tmpstr<>'' then
               begin
@@ -737,12 +750,12 @@ implementation
             { nested -> no type }
             if owner.fdecllevel = 0 then
               begin
-                owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,false));
+                writeoper(taillvm(hp).oper[0]^,false);
                 owner.writer.AsmWrite(' ');
               end;
             owner.writer.AsmWrite('blockaddress(');
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[1]^,false));
-            { getopstr would add a "label" qualifier, which blockaddress does
+            writeoper(taillvm(hp).oper[1]^,false);
+            { writeoper would add a "label" qualifier, which blockaddress does
               not want }
             owner.writer.AsmWrite(',%');
             with taillvm(hp).oper[2]^ do
@@ -768,40 +781,30 @@ implementation
           begin
             { destination can be empty in case of nested constructs, or
               data initialisers }
-            if (taillvm(hp).oper[0]^.typ<>top_reg) or
-               (taillvm(hp).oper[0]^.reg<>NR_NO) then
-              owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,false)+' = ')
-            else
-              nested:=true;
-            owner.writer.AsmWrite(getopcodestr(taillvm(hp)));
+            writeresult(false);
+            writeopcode(taillvm(hp));
             if not nested then
               owner.writer.AsmWrite(' ')
             else
               owner.writer.AsmWrite(' (');
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[1]^,false));
+            writeoper(taillvm(hp).oper[1]^,false);
             { if there's a tai operand, its def is used instead of an
               explicit def operand }
             if taillvm(hp).ops=4 then
               begin
                 owner.writer.AsmWrite(' ');
-                owner.writer.AsmWrite(getopstr(taillvm(hp).oper[2]^,false));
+                writeoper(taillvm(hp).oper[2]^,false);
                 opstart:=3;
               end
             else
               opstart:=2;
             owner.writer.AsmWrite(' to ');
-            owner.writer.AsmWrite(getopstr(taillvm(hp).oper[opstart]^,false));
+            writeoper(taillvm(hp).oper[opstart]^,false);
             done:=true;
           end
         else
           begin
-            if (taillvm(hp).oper[0]^.typ<>top_reg) or
-               (taillvm(hp).oper[0]^.reg<>NR_NO) then
-              begin
-                owner.writer.AsmWrite(getopstr(taillvm(hp).oper[0]^,true)+' = ');
-              end
-            else
-              nested:=true;
+            writeresult(true);
             sep:=' ';
             opstart:=1
           end;
@@ -811,7 +814,7 @@ implementation
         begin
           if not opdone then
             begin
-              owner.writer.AsmWrite(getopcodestr(taillvm(hp)));
+              writeopcode(taillvm(hp));
               if nested then
                 owner.writer.AsmWrite(' (');
             end;
@@ -827,7 +830,7 @@ implementation
                        7: owner.writer.AsmWrite('unwind ');
                      end;
 
-                   owner.writer.AsmWrite(getopstr(taillvm(hp).oper[i]^,op in [la_load,la_store]));
+                   writeoper(taillvm(hp).oper[i]^,op in [la_load,la_store]);
                    if (taillvm(hp).oper[i]^.typ in [top_def,top_cond,top_fpcond]) or
                       (op in [la_call,la_invoke,la_landingpad,la_catch,la_filter,la_cleanup]) then
                      sep :=' '
@@ -841,7 +844,7 @@ implementation
       if assigned(taillvm(hp).dbg) then
         begin
           owner.writer.AsmWrite(', !dbg !');
-          owner.writer.AsmWrite(taillvm(hp).dbg.name);
+          owner.writer.AsmWrite(tostr(taillvm(hp).dbg.id));
         end;
       if nested then
         owner.writer.AsmWrite(')')
@@ -861,20 +864,16 @@ implementation
     end;
 
 
-  function TLLVMInstrWriter.getopcodestr(hp: taillvm): TSymStr;
+  procedure TLLVMInstrWriter.writeopcode(hp: taillvm);
     begin
-      result:=llvm_op2str[hp.llvmopcode];
+      owner.writer.AsmWrite(llvm_op2str[hp.llvmopcode]);
       case hp.llvmopcode of
         la_load:
-          begin
-            if vol_read in hp.oper[2]^.ref^.volatility then
-              result:=result+' volatile';
-          end;
+          if vol_read in hp.oper[2]^.ref^.volatility then
+            owner.writer.AsmWrite(' volatile');
         la_store:
-          begin
-            if vol_write in hp.oper[3]^.ref^.volatility then
-              result:=result+' volatile';
-          end;
+          if vol_write in hp.oper[3]^.ref^.volatility then
+            owner.writer.AsmWrite(' volatile');
         else
           ;
       end;
@@ -1420,6 +1419,20 @@ implementation
           metadatakind: tmetadatakind;
           first: boolean;
         begin
+          if hp is tai_llvmlocation then
+            begin
+              writer.AsmWrite(' !DILocation(line: ');
+              writer.AsmWrite(tostr(tai_llvmlocation(hp).line));
+              if tai_llvmlocation(hp).hascolumn then
+                begin
+                  writer.AsmWrite(', column: ');
+                  writer.AsmWrite(tostr(tai_llvmlocation(hp).column));
+                end;
+              writer.AsmWrite(', scope: !');
+              writer.AsmWrite(tostr(tai_llvmlocation(hp).scope.id));
+              writer.AsmWrite(')');
+              exit;
+            end;
           if hp.IsDistinct then
             writer.AsmWrite(' distinct !')
           else

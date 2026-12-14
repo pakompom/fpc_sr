@@ -83,6 +83,7 @@ interface
       fnameval: cardinal;
      public
       constructor create; reintroduce;
+      property id: cardinal read fnameval;
       function getname: ansistring; override;
     end;
 
@@ -169,6 +170,17 @@ interface
 
       function IsDistinct: boolean;
       class function isspecialised: boolean; override;
+    end;
+
+    { A DILocation has fixed fields. Keep them inline instead of building
+      a list of typed constants and metadata references per source position. }
+    tai_llvmlocation = class(tai_llvmspecialisedmetadatanode)
+      line: tfileposline;
+      column: tfileposcolumn;
+      hascolumn: boolean;
+      scope: tai_llvmspecialisedmetadatanode;
+      constructor create(aline: tfileposline; acolumn: tfileposcolumn;
+        ahascolumn: boolean; ascope: tai_llvmspecialisedmetadatanode);
     end;
 
     {$push}
@@ -353,6 +365,17 @@ implementation
       inherited create;
       fkind:=aKind;
     end;
+
+  constructor tai_llvmlocation.create(aline: tfileposline; acolumn: tfileposcolumn;
+    ahascolumn: boolean; ascope: tai_llvmspecialisedmetadatanode);
+    begin
+      inherited create(tspecialisedmetadatanodekind.DILocation);
+      line:=aline;
+      column:=acolumn;
+      hascolumn:=ahascolumn;
+      scope:=ascope;
+    end;
+
 
   procedure tai_llvmspecialisedmetadatanode.addemplaceitem(const item: tllvmspecialisedmetaitem);
     begin

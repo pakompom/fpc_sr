@@ -91,7 +91,6 @@ interface
         vardatadef: trecorddef;
 
         procedure try_add_file_metaref(dinode: tai_llvmspecialisedmetadatanode; const fileinfo: tfileposinfo; includescope: boolean);
-        function add_line_metanode(const fileinfo: tfileposinfo): tai_llvmspecialisedmetadatanode;
 
         function def_meta_impl(def: tdef) : tai_llvmspecialisedmetadatanode;
         function def_set_meta_impl(def: tdef; meta_kind: tspecialisedmetadatanodekind): tai_llvmspecialisedmetadatanode;
@@ -722,15 +721,7 @@ implementation
         item:=flocationmeta.FindOrAdd(@locationkey,sizeof(locationkey));
         if not assigned(item^.Data) then
           begin
-            result:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DILocation);
-            if not nolineinfo then
-              begin
-                result.addqword('line',filepos.line);
-                result.addqword('column',filepos.column);
-              end
-            else
-              result.addqword('line',0);
-            result.addmetadatarefto('scope',locationscopemeta);
+            result:=tai_llvmlocation.create(locationkey.line,locationkey.column,not nolineinfo,locationscopemeta);
             current_asmdata.AsmLists[al_dwarf_line].concat(result);
             item^.Data:=result;
           end
@@ -753,21 +744,6 @@ implementation
             dinode.addmetadatarefto('file',filemeta);
             dinode.addqword('line',fileinfo.line);
           end;
-      end;
-
-
-    function TDebugInfoLLVM.add_line_metanode(const fileinfo: tfileposinfo): tai_llvmspecialisedmetadatanode;
-      var
-        filemeta: tai_llvmbasemetadatanode;
-      begin
-        filemeta:=file_getmetanode(fileinfo.moduleindex,fileinfo.fileindex);
-        if not assigned(filemeta) then
-          internalerror(2022041730);
-        result:=tai_llvmspecialisedmetadatanode.create(tspecialisedmetadatanodekind.DILocation);
-        result.addqword('line',fileinfo.line);
-        result.addqword('column',fileinfo.column);
-        result.addmetadatarefto('scope',filemeta);
-        current_asmdata.AsmLists[al_dwarf_line].concat(result);
       end;
 
 

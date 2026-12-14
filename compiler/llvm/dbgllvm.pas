@@ -2253,7 +2253,12 @@ implementation
         else
           globalvar.addmetadatarefto('scope',def_meta_node(tdef(sym.owner.defowner)));
         try_add_file_metaref(globalvar,sym.fileinfo,false);
-        globalvar.addmetadatarefto('type',def_meta_node(sym.vardef));
+        { Emulated threadvars occupy a record containing an index and the
+          initial value. LTO may split that record into debug fragments. }
+        if (vo_is_thread_var in sym.varoptions) and not (tf_section_threadvars in target_info.flags) then
+          globalvar.addmetadatarefto('type',def_meta_node(decl.def))
+        else
+          globalvar.addmetadatarefto('type',def_meta_node(sym.vardef));
 
         islocal:=not(
           ((sym.owner.symtabletype = globalsymtable) or

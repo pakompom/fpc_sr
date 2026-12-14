@@ -23,6 +23,31 @@ var
 
   GetIcuProc: pointer; public name 'ANDROID_GET_ICU_PROC';
 
+function pthread_self: pthread_t; cdecl; external 'c';
+function pthread_getattr_np(thread: pthread_t; var attr: pthread_attr_t): cint; cdecl; external 'c';
+function pthread_attr_getstack(constref attr: pthread_attr_t; out base: pointer; out size: SizeUInt): cint; cdecl; external 'c';
+function pthread_attr_destroy(var attr: pthread_attr_t): cint; cdecl; external 'c';
+
+threadvar
+  AndroidStackTop: pointer;
+
+function StackTop: pointer;
+var
+  attr: pthread_attr_t;
+  base: pointer;
+  size: SizeUInt;
+begin
+  { A JNI caller need not maintain a native frame chain. Bound walks by
+    the calling thread's stack, independent of where dlopen ran. }
+  if (AndroidStackTop=nil) and (pthread_getattr_np(pthread_self,attr)=0) then
+    begin
+      if pthread_attr_getstack(attr,base,size)=0 then
+        AndroidStackTop:=base+size;
+      pthread_attr_destroy(attr);
+    end;
+  Result:=AndroidStackTop;
+end;
+
 const
   CmdLineBufSize = 8192;
   CmdLineMaxArgs = 1024;

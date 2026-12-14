@@ -13,6 +13,8 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  **********************************************************************}
 
+{$define FPC_SYSTEM_HAS_STACKTOP}
+
 const
   // Android system log priority
   ANDROID_LOG_VERBOSE = 2;

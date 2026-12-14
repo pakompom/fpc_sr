@@ -54,6 +54,8 @@
 {$ifdef android}
 {$linklib c}
 {$linklib unwind}
+{ NDK libunwind looks up unwind tables through libdl. }
+{$linklib dl}
 {$endif}
 
 {$ifdef WIN32}

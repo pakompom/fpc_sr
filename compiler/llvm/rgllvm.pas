@@ -51,7 +51,6 @@ unit rgllvm;
          pwrittenregs = ^twrittenregs;
          twrittenregs = bitpacked array[tsuperregister] of tregwrites;
        var
-        spillcounter: longint;
         writtenregs: pwrittenregs;
       end;
 
@@ -83,7 +82,7 @@ implementation
       begin
         { these are SSA by design, they're only assigned by alloca
           instructions }
-        if regtype=R_TEMPREGISTER then
+        if (regtype=R_TEMPREGISTER) or not uses_registers then
           exit;
         inherited;
       end;
@@ -181,10 +180,6 @@ implementation
          i: longint;
        begin
          spillednodes.clear;
-         { there should be only one round of spilling per register type, we
-           shouldn't generate multiple writes to a single register here }
-         if spillcounter<>0 then
-           exit;
          { registers must be in SSA form -> determine all registers that are
            written to more than once }
          hp:=headertai;
@@ -195,7 +190,8 @@ implementation
              case hp.typ of
                ait_llvmins:
                  begin
-                   for i:=0 to taillvm(hp).ops-1 do
+                   { The only result operand is at index 0 or 1. }
+                   for i:=0 to min(1,taillvm(hp).ops-1) do
                      if (taillvm(hp).oper[i]^.typ=top_reg) and
                         (getregtype(taillvm(hp).oper[i]^.reg)=regtype)  and
                         (taillvm(hp).spilling_get_operation_type(i)=operand_write) then

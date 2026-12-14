@@ -624,6 +624,20 @@ unit rgobj;
         endspill:boolean;
         i : Longint;
       begin
+        { LLVM needs spills only for registers written more than once.
+          Find those before constructing the interference graph. If any
+          exist, the initial spill pass below consumes them. Keep the
+          regular path for initial memory locations and allocator listings. }
+        if ssa_safe and (spillinfo=nil) and
+           (current_settings.globalswitches*[cs_asm_source,cs_asm_regalloc,cs_no_regalloc]=[]) then
+          begin
+            determine_spill_registers(list,headertai);
+            if spillednodes.length=0 then
+              begin
+                current_filepos:=current_procinfo.exitpos;
+                exit;
+              end;
+          end;
         { Insert regalloc info for imaginary registers }
         insert_regalloc_info_all(list);
         ibitmap:=tinterferencebitmap.create;

@@ -8,6 +8,9 @@ unit delphiorder;
 interface
 uses node,globtype,symdef;
 
+function delphi_bound(p: tnode): boolean;
+function delphi_integer_size(p: tnode): int64;
+function delphi_operation_size(left,right: tnode): byte;
 function delphi_source_demand(p: tnode): word;
 function delphi_source_extended(p: tnode): boolean;
 function delphi_left_first(left,right: tnode): boolean;
@@ -21,6 +24,34 @@ procedure delphi_set_source_order(p: tnode; demand: word; extended_value: boolea
 implementation
 uses symconst,symtype,symsym,defutil,compinnr,
   nld,ncal,ncnv,ninl,nutils,ncon;
+
+function delphi_bound(p: tnode): boolean;
+begin
+  result:=(p.nodetype=inlinen) and
+    (tinlinenode(p).inlinenumber in [in_high_x,in_length_x]) and
+    assigned(tunarynode(p).left) and
+    (is_dynamic_array(tunarynode(p).left.resultdef) or
+     is_dynamicstring(tunarynode(p).left.resultdef));
+end;
+
+function delphi_integer_size(p: tnode): int64;
+begin
+  if p.delphi_intsize<>0 then exit(p.delphi_intsize);
+  if delphi_bound(p) then exit(4);
+  result:=delphi32_size(p.resultdef);
+end;
+
+function delphi_operation_size(left,right: tnode): byte;
+begin
+  { Query the original operands, before target-native widening also
+    converts small literals and can obscure a NativeInt alias. }
+  if (delphi_integer_size(left)=8) or (delphi_integer_size(right)=8) or
+     ((is_signed(left.resultdef)<>is_signed(right.resultdef)) and
+      (delphi_integer_arithmetic_type(left,right)=s64inttype)) then
+    result:=8
+  else
+    result:=4;
+end;
 
 function delphi_call_convention(pd: tabstractprocdef): tproccalloption;
 begin
@@ -119,10 +150,7 @@ begin
     ((p.nodetype=inlinen) and
      (tinlinenode(p).inlinenumber in [in_abs_real,in_abs_long,in_sqr_real,
        in_sqrt_real,in_frac_real,in_round_real,in_trunc_real,
-       in_copy_x,in_length_x])) or
-    ((p.nodetype=inlinen) and (tinlinenode(p).inlinenumber=in_high_x) and
-     assigned(tunarynode(p).left) and
-     is_dynamic_array(tunarynode(p).left.resultdef));
+       in_copy_x,in_length_x])) or delphi_bound(p);
 end;
 
 function extra_integer(v: word): word;
@@ -149,9 +177,13 @@ end;
 function delphi_source_extended(p: tnode): boolean;
 begin
   if p.delphi_demand_valid then exit(p.delphi_extended);
-  if (p.nodetype=typeconvn) and is_fpu(tunarynode(p).left.resultdef) then
-    { Source real conversions retain the source operand's scheduling class.
-      This concerns evaluation order only; explicit casts still round values. }
+  if (p.nodetype=typeconvn) and
+     (is_fpu(tunarynode(p).left.resultdef) or
+      (is_fpu(p.resultdef) and is_integer(tunarynode(p).left.resultdef) and
+       not (nf_explicit in p.flags))) then
+    { Real conversions retain the source operand's scheduling class.
+      An implicit integer load does not become an Extended getter merely
+      because arithmetic lowering selected an Extended register. }
     exit(delphi_source_extended(tunarynode(p).left));
   result:=is_fpu(p.resultdef) and
     ((p.nodetype in [addn,subn,muln,slashn]) or
@@ -166,6 +198,7 @@ end;
 
 function delphi_source_demand(p: tnode): word;
 var a,b: word; para: tcallparanode; count: byte; divisor: cardinal;
+    source_size,dest_size: int64;
 begin
   if not assigned(p) then exit(0);
   if p.delphi_demand_valid then exit(p.delphi_demand);
@@ -189,12 +222,14 @@ begin
           In particular, a call converted to Byte is not a bare call when
           competing with another register argument. }
         if is_ordinal(p.resultdef) and is_ordinal(tunarynode(p).left.resultdef) and
-          (p.resultdef.size<>tunarynode(p).left.resultdef.size) and
           not is_constnode(tunarynode(p).left) then
           begin
+            source_size:=delphi_integer_size(tunarynode(p).left);
+            dest_size:=delphi_integer_size(p);
+            if source_size=dest_size then exit;
             result:=result or $40;
-            if p.resultdef.size=1 then result:=result or 4;
-            if (p.resultdef.size=8) or (tunarynode(p).left.resultdef.size=8) then
+            if dest_size=1 then result:=result or 4;
+            if (dest_size=8) or (source_size=8) then
               result:=result or $c00;
           end;
         exit;
@@ -286,7 +321,7 @@ begin
     unaryminusn,notn:
       begin
         result:=delphi_source_demand(tunarynode(p).left);
-        if is_integer(p.resultdef) and (p.resultdef.size=8) then
+        if is_integer(p.resultdef) and (delphi_integer_size(p)=8) then
           begin
             result:=result or $c00;
             if cs_check_overflow in p.localswitches then
@@ -321,10 +356,10 @@ begin
               end;
             exit(a or b or ((b+1) and 3));
           end;
-        if ((is_integer(p.resultdef) and (p.resultdef.size=8)) or
+        if ((is_integer(p.resultdef) and (delphi_integer_size(p)=8)) or
             ((p.nodetype in [equaln,unequaln,ltn,lten,gtn,gten]) and
              is_integer(tbinarynode(p).left.resultdef) and
-             (tbinarynode(p).left.resultdef.size=8))) then
+             (delphi_integer_size(tbinarynode(p).left)=8))) then
           case p.nodetype of
             addn,subn,andn,orn,xorn,equaln,unequaln,ltn,lten,gtn,gten:
               begin
@@ -406,7 +441,7 @@ begin
                  not is_signed(tbinarynode(p).left.resultdef) and
                  not is_signed(tbinarynode(p).right.resultdef) then
                 result:=result or $c00;
-              if is_integer(p.resultdef) and (p.resultdef.size=8) then result:=result or $c40;
+              if is_integer(p.resultdef) and (delphi_integer_size(p)=8) then result:=result or $c40;
               exit;
             end;
         end;

@@ -356,30 +356,26 @@ implementation
 
     procedure preserve_delphi_bound_order(p,operand:tnode; destination:tdef;
       explicit_conversion:boolean);
-      var
-        source_size:int64;
-        source_alignment:shortint;
       begin
         if not(cs_delphi_order in operand.localswitches) or
-           (operand.nodetype<>inlinen) or
-           not(tinlinenode(operand).inlinenumber in [in_high_x,in_length_x]) or
-           not assigned(tunarynode(operand).left) or
-           not is_dynamic_array(tunarynode(operand).left.resultdef) or
-           not is_integer(destination) then exit;
-        { Delphi's dynamic-array bound helpers return Integer. FPC uses
+           not delphi_bound(operand) or not is_integer(destination) then exit;
+        { Delphi's array and string bound helpers return Integer. FPC uses
           SizeInt, so a 64-to-32 target conversion need not be a source
           conversion, while an elided conversion to Int64/NativeInt can be.
           Preserve that distinction without changing the converted value.
           Explicit casts still form source capture barriers. }
-        delphi32_layout(destination,source_size,source_alignment);
         delphi_set_source_order(p,delphi_source_demand(operand),false,
-          (source_size=4) and not explicit_conversion and
+          (delphi32_size(destination)=4) and not explicit_conversion and
           delphi_prefix_capturable(operand));
       end;
 
     procedure preserve_delphi_source_type(p:tnode; destination:tdef;
       explicit_conversion:boolean);
       begin
+        if explicit_conversion and (cs_delphi_order in p.localswitches) and
+           is_integer(destination) and is_integer(p.resultdef) and
+           (delphi_integer_size(p)<>delphi32_size(destination)) then
+          p.delphi_intsize:=delphi32_size(destination);
         preserve_delphi_bound_order(p,p,destination,explicit_conversion);
         { Equal target float types can still require a Delphi source
           conversion: Extended becomes Double on several targets, including
@@ -400,6 +396,7 @@ implementation
       var
         operand: tnode;
         last: tstatementnode;
+        source_extended: boolean;
       begin
         result:=false;
         if not(is_single(destination) or is_double(destination)) then
@@ -432,8 +429,14 @@ implementation
           begin
             operand:=ttypeconvnode(p).left;
             if cs_delphi_order in p.localswitches then
-              delphi_set_source_order(operand,delphi_source_demand(p),
-                delphi_source_extended(p),delphi_prefix_capturable(p));
+              begin
+                { The PC24 helper already returned a Single, but narrowing
+                  the Delphi Extended result is still a capture barrier. }
+                source_extended:=delphi_source_extended(p);
+                delphi_set_source_order(operand,delphi_source_demand(p),
+                  source_extended,delphi_prefix_capturable(p) and
+                  not (is_single(destination) and source_extended));
+              end;
             ttypeconvnode(p).left:=nil;
             p.free;
             p:=operand;

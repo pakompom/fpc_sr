@@ -4977,6 +4977,17 @@ implementation
                is_shortstring(para.vardef))));
         end;
 
+      function stack_value(const arg: tsourcearg): boolean;
+        var def: tdef;
+        begin
+          { NativeInt has the Delphi 2007 Int64 call slot even on Wasm32.
+            The target ABI and the converted argument value stay unchanged. }
+          def:=arg.value^.resultdef;
+          if assigned(arg.para) and is_integer(arg.para.vardef) then
+            def:=arg.para.vardef;
+          result:=is_fpu(def) or (is_integer(def) and (delphi32_size(def)=8));
+        end;
+
       function target_reference(p: tnode): boolean;
         var base: tnode;
         begin
@@ -5104,9 +5115,7 @@ implementation
               (reference_parameter(args[i].para) or
                (assigned(args[i].para) and
                 (vo_is_high_para in args[i].para.varoptions)) or
-               not(is_fpu(args[i].value^.resultdef) or
-                   (is_integer(args[i].value^.resultdef) and
-                    (args[i].value^.resultdef.size=8)))));
+               not stack_value(args[i])));
             if args[i].registerarg and not args[i].target then inc(registers);
           end;
         setlength(schedule,length(args));

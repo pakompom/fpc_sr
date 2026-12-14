@@ -124,6 +124,21 @@ begin
     end;
 end;
 
+{$DELPHIINTEGER32 OFF}
+procedure CheckDefaultWidth;
+var Value: Int64;
+begin
+  Value:=A div B;
+  Check('native arithmetic, source divide','AB',Value,12);
+  State:=10;
+  Value:=State-ChangeState;
+  Check('native arithmetic, source load','C',Value,97);
+  State:=10;
+  Value:=Int64(State)-Int64(ChangeState);
+  Check('explicit wide subtract','C',Value,7);
+end;
+{$DELPHIINTEGER32 ON}
+
 var I: Integer; L: Int64; Flag: Boolean;
 begin
   Trace:='';
@@ -215,5 +230,6 @@ begin
   CheckUpgrade;
   Chaotic:=True;
   CheckUpgrade;
+  CheckDefaultWidth;
   Writeln('ok');
 end.

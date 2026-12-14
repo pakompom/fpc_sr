@@ -25,6 +25,12 @@ begin Trace:=Trace+'A'; Result:=1; end;
 function B: Double;
 begin Trace:=Trace+'B'; Result:=2; end;
 
+function IntSource: Integer;
+begin Trace:=Trace+'I'; Result:=4; end;
+
+procedure SingleFirst(a: Single; b: Double);
+begin Seen:=Round(a+b); end;
+
 procedure Doubles(a,b: Double);
 begin Seen:=Round(a+b); end;
 
@@ -45,6 +51,8 @@ end;
 procedure Run;
 begin
   Trace:='';
+  SingleFirst(Sqr(SingleSource),Min(A,B)); Check('ABS',5,20);
+  Seen:=Round(IntSource-ExtendedSource); Check('EI',2,21);
   Doubles(Sqr(SingleSource),Min(A,B)); Check('ABS',5,1);
   Doubles(Sqr(DoubleSource),Min(A,B)); Check('ABD',5,2);
   Doubles(SingleSource,Min(A,B)); Check('ABS',3,3);
@@ -65,6 +73,8 @@ end;
 {$IFDEF FPC}{$LEGACYPC24 ON}{$ENDIF}
 procedure RunPC24;
 begin
+  SingleFirst(Sqr(SingleSource),Min(A,B)); Check('ABS',5,22);
+  Seen:=Round(IntSource-ExtendedSource); Check('EI',2,23);
   Doubles(Sqr(SingleSource),Min(A,B)); Check('ABS',5,16);
   Extendeds(Sqr(SingleSource),Min(A,B)); Check('SAB',5,17);
   Doubles(Sqr(DoubleSource),Min(A,B)); Check('ABD',5,18);

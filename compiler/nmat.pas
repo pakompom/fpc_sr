@@ -157,6 +157,7 @@ implementation
         addstatement(statements,ctempdeletenode.create_normal_temp(temp));
         addstatement(statements,op);
         result.localswitches:=p.localswitches;
+        result.delphi_intsize:=p.delphi_intsize;
         delphi_set_source_order(result,demand,false);
       end;
 
@@ -415,6 +416,8 @@ implementation
 
          rd:=torddef(right.resultdef);
          ld:=torddef(left.resultdef);
+         if (cs_delphi_order in localswitches) and is_integer(ld) and is_integer(rd) then
+           delphi_intsize:=delphi_operation_size(left,right);
 
          { if one operand is a cardinal and the other is a positive constant, convert the }
          { constant to a cardinal as well so we don't have to do a 64bit division (JM)    }
@@ -542,7 +545,9 @@ implementation
            ties left. Its Int64 helper always pushes the RHS first. }
          if cs_delphi_order in localswitches then
            begin
-             result:=delphi_order_math(self,(resultdef.size<>8) and
+             if delphi_intsize=delphi32_size(resultdef) then
+               delphi_intsize:=0;
+             result:=delphi_order_math(self,(delphi_integer_size(self)<>8) and
                (delphi_source_demand(left)>=delphi_source_demand(right)));
              if assigned(result) then
                exit;
@@ -1119,6 +1124,9 @@ implementation
 
          resultdef:=left.resultdef;
 
+         if (cs_delphi_order in localswitches) and is_integer(resultdef) and
+            (delphi_integer_size(left)<>delphi32_size(resultdef)) then
+           delphi_intsize:=delphi_integer_size(left);
          if (cs_delphi_order in localswitches) and
             is_integer(left.resultdef) and is_integer(right.resultdef) and
             not is_constnode(right) then
@@ -1128,10 +1136,10 @@ implementation
                count; an Int64 count needing EAX/EDX cannot be prepared after
                reserving the value pair. Other variable-shift cases also
                depend on the enclosing expression's free registers. }
-             if (resultdef.size<=4) and
+             if (delphi_integer_size(left)<=4) and
                 ((delphi_source_demand(left) and $1000)<>0) then
                result:=delphi_order_math(self,true)
-             else if (resultdef.size=8) and
+             else if (delphi_integer_size(left)=8) and
                 ((delphi_source_demand(right) and $c00)<>0) then
                result:=delphi_order_math(self,false);
              if assigned(result) then exit;

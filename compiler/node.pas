@@ -318,6 +318,9 @@ interface
          localswitches : tlocalswitches;
          { Source evaluation properties before expression lowering. }
          delphi_demand: word;
+         { Source integer byte width if hidden by promotion or an elided
+           cast. Zero means use the ordinary source layout. }
+         delphi_intsize: byte;
          delphi_demand_valid,delphi_extended,delphi_calllike: boolean;
          { Source operands/destination have been prepared in Delphi order. }
          delphi_ordered: boolean;
@@ -811,6 +814,7 @@ implementation
         source_order_flags:=ppufile.getbyte;
         delphi_demand_valid:=(source_order_flags and 1)<>0;
         delphi_ordered:=(source_order_flags and 2)<>0;
+        delphi_intsize:=source_order_flags shr 2;
         delphi_extended:=ppufile.getbyte<>0;
         delphi_calllike:=ppufile.getbyte<>0;
         { updated by firstpass }
@@ -829,7 +833,8 @@ implementation
         ppufile.putderef(resultdefderef);
         ppufile.putset(tppuset2(flags));
         ppufile.putword(delphi_demand);
-        ppufile.putbyte(ord(delphi_demand_valid) or (ord(delphi_ordered) shl 1));
+        ppufile.putbyte(ord(delphi_demand_valid) or (ord(delphi_ordered) shl 1) or
+          (delphi_intsize shl 2));
         ppufile.putbyte(ord(delphi_extended));
         ppufile.putbyte(ord(delphi_calllike));
       end;
@@ -1076,6 +1081,7 @@ implementation
          p.fileinfo:=fileinfo;
          p.localswitches:=localswitches;
          p.delphi_demand:=delphi_demand;
+         p.delphi_intsize:=delphi_intsize;
          p.delphi_demand_valid:=delphi_demand_valid;
          p.delphi_ordered:=delphi_ordered;
          p.delphi_extended:=delphi_extended;

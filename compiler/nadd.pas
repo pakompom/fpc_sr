@@ -352,12 +352,12 @@ const
               Int64 helpers and subtraction have separate fixed schedules:
               multiplication/division/modulo push the RHS first, while
               subtraction always evaluates the LHS first. }
-            if (left.resultdef.size=8) or (right.resultdef.size=8) then
-              case nodetype of
-                muln: firstleft:=false;
-                subn: firstleft:=true;
-                else firstleft:=delphi_source_demand(left)>=delphi_source_demand(right);
-              end
+            { Store a width override only when target promotion hid it. }
+            if (delphi_intsize<>0) and
+               ((delphi_intsize=8)=(delphi32_size(resultdef)=8)) then
+              delphi_intsize:=0;
+            if (nodetype in [muln,subn]) and (delphi_integer_size(self)=8) then
+              firstleft:=nodetype=subn
             else
               firstleft:=delphi_source_demand(left)>=delphi_source_demand(right);
           end
@@ -401,6 +401,7 @@ const
           value:=ctypeconvnode.create_internal(value,resultdef);
         addstatement(statements,value);
         sequence.localswitches:=localswitches;
+        sequence.delphi_intsize:=delphi_intsize;
         delphi_set_source_order(sequence,source_demand,source_extended);
         result:=sequence;
       end;
@@ -3204,6 +3205,10 @@ const
         { load easier access variables }
         rd:=right.resultdef;
         ld:=left.resultdef;
+        if (cs_delphi_order in localswitches) and
+           (nodetype in [addn,subn,muln,andn,orn,xorn]) and
+           is_integer(ld) and is_integer(rd) then
+          delphi_intsize:=delphi_operation_size(left,right);
         rt:=right.nodetype;
         lt:=left.nodetype;
 
@@ -3469,10 +3474,11 @@ const
                    end;
                end
              { Delphi arithmetic uses a 32-bit minimum even on 64-bit targets.
-               Keep wide operands, pointer arithmetic and bitwise operations
-               on their existing type-selection paths. }
+               Mixed-sign OR/XOR otherwise widen to the target native size
+               before the next arithmetic operation. }
              else if (cs_delphi_integer32 in localswitches) and
-                     (nodetype in [addn,subn,muln]) and
+                     ((nodetype in [addn,subn,muln]) or
+                      ((nodetype in [orn,xorn]) and (is_signed(ld)<>is_signed(rd)))) and
                      is_integer(ld) and is_integer(rd) and
                      (ld.size<=4) and (rd.size<=4) then
                begin

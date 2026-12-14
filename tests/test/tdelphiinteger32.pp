@@ -121,6 +121,21 @@ begin
   Result := a shr Count;
 end;
 
+procedure CheckMasks(x: LongInt; y: Cardinal; z: Byte);
+var Wide: Int64;
+begin
+  Wide := (x or z) shr 1;
+  if Wide <> 2147483647 then Halt(42);
+  Wide := (y or 2) + 1;
+  if Wide <> 0 then Halt(43);
+  Wide := (z or 2) * 100000000;
+  if Wide <> -269803776 then Halt(44);
+  Wide := (y xor 2) + 3;
+  if Wide <> 0 then Halt(45);
+  Wide := (Int64(y) or 2) + 1;
+  if Wide <> 4294967296 then Halt(46);
+end;
+
 function Bitwise(a, b: LongInt): Int64;
 begin
   Result := (a or b) xor (a and b);
@@ -297,5 +312,6 @@ begin
     on EIntOverflow do Raised := True;
   end;
   if not Raised then Halt(41);
+  CheckMasks(-1, High(Cardinal), 255);
   Writeln('Passed');
 end.

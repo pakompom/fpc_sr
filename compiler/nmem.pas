@@ -1196,8 +1196,8 @@ implementation
                  source_index_demand:=source_index_demand or $40;
                  if tarraydef(left.resultdef).rangedef.size=1 then
                    source_index_demand:=source_index_demand or 4;
-                 if (tarraydef(left.resultdef).rangedef.size=8) or
-                    (right.resultdef.size=8) then
+                 if (delphi32_size(tarraydef(left.resultdef).rangedef)=8) or
+                    (delphi_integer_size(right)=8) then
                    source_index_demand:=source_index_demand or $c00;
                end;
            end;

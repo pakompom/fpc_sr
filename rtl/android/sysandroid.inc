@@ -254,49 +254,38 @@ begin
     p:=ANDROID_LOG_ERROR
   else
     p:=DefaultSysLogPriority;
+  IOBuf[IOLen]:=#0;
   SysLogWrite(p, IOBuf);
   IOLen:=0;
 end;
 
 procedure IOWrite(Var F: TextRec);
 var
-  i, len : SizeInt;
+  i: SizeInt;
   pIOBuf: PAnsiChar;
   pIOLen: ^SizeInt;
 Begin
   pIOBuf:=@IOBuf;
   pIOLen:=@IOLen;
-  while F.BufPos>0 do
+  i:=0;
+  while i<F.BufPos do
     begin
-      begin
-        if F.BufPos + pIOLen^ > IOBufferLength then
-          len:=IOBufferLength - pIOLen^
-        else
-          len:=F.BufPos;
-        i:=0;
-        while i < len do
-          begin
-            if F.bufptr^[i] in [#10, #13] then
-              begin
-                pIOBuf[pIOLen^]:=#0;
-                OutputIOBuffer(F);
-                Inc(i);
-                if (i < len) and (F.bufptr^[i - 1] = #13) and (F.bufptr^[i] = #10) then
-                  Inc(i);
-              end
-            else
-              begin
-                pIOBuf[pIOLen^]:=F.bufptr^[i];
-                Inc(pIOLen^);
-                Inc(i);
-              end;
-          end;
-        pIOBuf[pIOLen^]:=#0;
-      end;
-      if pIOLen^ = IOBufferLength then
-        OutputIOBuffer(F);
-      Dec(F.BufPos, len);
+      if F.BufPtr^[i] in [#10, #13] then
+        begin
+          OutputIOBuffer(F);
+          if (F.BufPtr^[i]=#13) and (i+1<F.BufPos) and (F.BufPtr^[i+1]=#10) then
+            Inc(i);
+        end
+      else
+        begin
+          pIOBuf[pIOLen^]:=F.BufPtr^[i];
+          Inc(pIOLen^);
+          if pIOLen^=IOBufferLength then
+            OutputIOBuffer(F);
+        end;
+      Inc(i);
     end;
+  F.BufPos:=0;
 End;
 
 procedure IOClose(Var F: TextRec);

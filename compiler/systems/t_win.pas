@@ -1790,7 +1790,7 @@ implementation
         { I am not sure that the default value is adequate !! }
         peoptheader.SizeOfStackReserve:=stacksize;
         if SetPEFlagsSetExplicity then
-          peoptheader.LoaderFlags:=peflags;
+          peheader.flag:=peheader.flag or peflags;
         if ImageBaseSetExplicity then
           peoptheader.ImageBase:=imagebase;
         if MinStackSizeSetExplicity then

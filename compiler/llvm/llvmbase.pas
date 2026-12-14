@@ -110,7 +110,7 @@ interface
 
   const
     { = max(cpubase.max_operands,8) }
-    max_operands = ((-ord(cpubase.max_operands<=8)) and 15) or ((-ord(cpubase.max_operands>8)) and cpubase.max_operands);
+    max_operands = ((-ord(cpubase.max_operands<=8)) and 8) or ((-ord(cpubase.max_operands>8)) and cpubase.max_operands);
 
   function llvm_callingconvention_name(c: tproccalloption): ansistring;
   function llvm_extended_bits(const value: extended): tllvmextendedbits;

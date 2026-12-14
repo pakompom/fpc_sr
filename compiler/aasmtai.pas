@@ -937,6 +937,12 @@ interface
            opercnt   : byte;
            { Operands of instruction }
            oper      : array[0..max_operands-1] of poper;
+{$ifdef llvm}
+           { Most LLVM instructions have at most four operands. Keep these
+             inline. Native instructions can exchange operands across
+             instructions and hence still need independent storage. }
+           inlineoper: array[0..3] of toper;
+{$endif llvm}
            { Actual opcode of instruction }
            opcode    : tasmop;
 {$ifdef x86}
@@ -2925,9 +2931,16 @@ implementation
 
     procedure tai_cpu_abstract.allocate_oper(opers:longint);
       begin
+        if opers>max_operands then
+          internalerror(2026121401);
         while (opers>opercnt) do
           begin
-            new(oper[opercnt]);
+{$ifdef llvm}
+            if (typ=ait_llvmins) and (opercnt<=high(inlineoper)) then
+              oper[opercnt]:=@inlineoper[opercnt]
+            else
+{$endif llvm}
+              new(oper[opercnt]);
             fillchar(oper[opercnt]^,sizeof(toper),0);
             inc(opercnt);
           end;
@@ -3171,6 +3184,10 @@ implementation
     procedure tai_cpu_abstract.freeop(opidx:longint);
       begin
         clearop(opidx);
+{$ifdef llvm}
+        if (typ=ait_llvmins) and (opidx<=high(inlineoper)) then
+          exit;
+{$endif llvm}
         dispose(oper[opidx]);
       end;
 

@@ -108,24 +108,28 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
   emulation, or preserve x87's exponent range in the Single/Double paths.
   Constants and inline routines retain their defining unit's arithmetic mode.
 
-- LLVM converts host floating-point values to binary80 before emitting x86
-  Extended constants, including array and record initializers. This keeps
-  ARM-hosted cross-compilers from writing Double bytes as Extended values
-  (`compiler/llvm/llvmbase.pas`, `agllvm.pas`, `nllvmtcon.pas`).
-  Under `LEGACYPC24`, expression literals retain their exact binary80 bits
-  even when the build host's Extended type is Double, including exponents
-  outside the binary64 range.
+- LLVM uses retained binary80 literal bits for x86 Extended expressions and
+  typed constants, including array and record initializers. This preserves
+  low bits even when the build host's Extended type is Double. With
+  `LEGACYPC24`, x86 Extended expression literals can also retain exponents
+  outside the binary64 range. Keep that mode active when importing untyped
+  constants outside this range on a Double-only host. Compilers
+  with different real storage widths reject incompatible units on import.
+  Keep their unit directories separate.
 
-- `{$DELPHIORDER ON/OFF}` independently reproduces Delphi 2007 source scheduling
-  rules for the game's original `{$O-}` build, while allowing FPC to optimize
-  the resulting code. It covers real and integer operands, call arguments,
+- `{$DELPHIORDER ON/OFF}` models Delphi 2007 source scheduling while allowing
+  FPC to optimize the resulting code. Use compiler 11.0.2963.11001 for
+  reference traces. Earlier builds such as 11.0.2627.5503 can evaluate
+  arguments around an inlined Min in a different order, even with the same
+  Math unit. The model covers real and integer operands, call arguments,
   ordinary scalar assignments and array indexing. Source scheduling information
   survives lowering, inlining and unit files; the target calling ABI is unchanged.
   Array scheduling uses the retained Delphi32 record layout, including packed
   and variant records, independently of the target's pointer size and alignment.
   Dynamic-array bounds retain Delphi's runtime-call demand, including hidden
-  open-array bounds. Real conversions retain their saved-inline capture barriers
-  when Extended and Double share a target representation. Scalar Math.Min/Max
+  open-array bounds. String lengths are evaluated before a later inline
+  argument even through integer casts. Real conversions retain their capture
+  barriers when Extended and Double share a representation. Scalar Math.Min/Max
   retain inline preparation information on Wasm as well as native targets.
   It is not a complete Delphi 2007 scheduler: argument ties and some shifts still
   depend on temporary x86 register availability, and general saved-inline,

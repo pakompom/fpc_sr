@@ -443,11 +443,16 @@ implementation
 
     destructor tllvmprocinfo.destroy;
       begin
-        if fexceptlabelstack.Count<>0 then
-          Internalerror(2016121301);
+        { An error in a try or finally body aborts the second pass before
+          the matching label or landing pad is popped. }
+        if ErrorCount=0 then
+          begin
+            if fexceptlabelstack.Count<>0 then
+              internalerror(2016121301);
+            if flandingpadstack.Count<>0 then
+              internalerror(2018051901);
+          end;
         fexceptlabelstack.free;
-        if flandingpadstack.Count<>0 then
-          internalerror(2018051901);
         flandingpadstack.free;
         inherited;
       end;

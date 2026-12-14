@@ -1939,6 +1939,10 @@ implementation
         else
           optstr:=optstr+' -mdynamic-no-pic';
 
+        { Use the same Apple SDK as the linker, including iOS cross builds. }
+        if (target_info.system in systems_darwin) and (sysrootpath<>'') then
+          optstr:=optstr+' -isysroot '+maybequoted(sysrootpath);
+
 {$ifdef x86_64}
         { Architecture levels are -march values, not individual -m features. }
         case current_settings.fputype of

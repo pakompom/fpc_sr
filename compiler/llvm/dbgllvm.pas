@@ -277,7 +277,10 @@ implementation
 
     function TDebugInfoLLVM.get_def_metatai(def:tdef): PLLVMMetaDefHashSetItem;
       begin
-        if def.dbg_state=dbg_state_unused then
+        { Line info can reference a procedure while its unit is suspended.
+          Only appendprocdef emits its scope. Marking it as a pending type
+          lets another unit in a cycle mark it written without emitting it. }
+        if (def.typ<>procdef) and (def.dbg_state=dbg_state_unused) then
           def.dbg_state:=dbg_state_used;
         { Need a new meta item? }
         result:=PLLVMMetaDefHashSetItem(fdefmeta.FindOrAdd(@def,sizeof(def)));

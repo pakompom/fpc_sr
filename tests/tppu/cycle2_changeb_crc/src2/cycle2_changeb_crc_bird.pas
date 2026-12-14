@@ -1,6 +1,7 @@
 unit cycle2_changeb_crc_bird;
 
 {$mode objfpc}
+{$ifdef CPULLVM}{$D+}{$endif}
 
 interface
 

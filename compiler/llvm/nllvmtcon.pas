@@ -586,7 +586,7 @@ implementation
       maybe_begin_aggregate(arrdef);
       if (p.typ<>ait_realconst) then
         internalerror(2015062401);
-      bits:=llvm_extended_bits(tai_realconst(p).value.s80val);
+      bits:=tai_realconst(p).value.s80bits;
       for i:=0 to 9 do
         begin
           if target_info.endian=endian_little then

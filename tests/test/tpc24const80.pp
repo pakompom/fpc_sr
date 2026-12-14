@@ -18,6 +18,9 @@ const
   Coefficient = 0.99;
   Difference = 0.3 - 0.2;
   Stored: Extended = 0.99;
+  Values: array[0..1] of Extended = (0.99, -0.99);
+  Pair: packed record Tag: Byte; Value: Extended end =
+    (Tag: 1; Value: 1.0000000000000000001);
 
 procedure Check(const Value: Extended; Significand: QWord;
   SignExponent: Word; TestNumber: Integer);
@@ -40,6 +43,12 @@ begin
   Check(Stored, QWord($fd70a3d70a3d70a4), $3ffe, 3);
   Value := 1.0000000000000000001;
   Check(Value, QWord($8000000000000001), $3fff, 4);
+  Check(Values[0], QWord($fd70a3d70a3d70a4), $3ffe, 5);
+  Check(Values[1], QWord($fd70a3d70a3d70a4), $bffe, 6);
+  Check(Pair.Value, QWord($8000000000000001), $3fff, 7);
+  {$LEGACYPC24 OFF}
+  Value := Coefficient;
+  Check(Value, QWord($fd70a3d70a3d70a4), $3ffe, 8);
 end.
 {$else}
 begin

@@ -26,7 +26,7 @@ unit ppu;
 interface
 
   uses
-    globtype,constexp,entfile;
+    globtype,constexp,entfile,pc24const;
 
 { Also write the ppu if only crc if done, this can be used with ppudump to
   see the differences between the intf and implementation }
@@ -49,6 +49,8 @@ const
   { for any other changes to the ppu format, increase this version number
     (it's a cardinal) }
   CurrentPPULongVersion = 42;
+  { Three byte flags, two 64-bit significands and two 32-bit exponents. }
+  PPUPC24Size = 3+2*8+2*4;
 
 { unit flags }
   uf_big_endian          = $000004;
@@ -166,8 +168,9 @@ type
     destructor destroy;override;
     function  CheckPPUId:boolean;
   {read}
-  { nothing special currently }
+    procedure getpc24(out value: tpc24real);
   {write}
+    procedure putpc24(const value: tpc24real);
     function  createfile:boolean;override;
     procedure writeheader;override;
     procedure putdata(const b;len:integer);override;
@@ -211,6 +214,30 @@ end;
 {*****************************************************************************
                                   TPPUFile
 *****************************************************************************}
+
+procedure tppufile.getpc24(out value: tpc24real);
+begin
+  value.valid:=getbyte<>0;
+  value.negative:=getbyte<>0;
+  value.significand:=qword(getint64);
+  value.exponent:=getlongint;
+  value.scaled:=getbyte<>0;
+  value.scaled_significand:=qword(getint64);
+  value.scaled_exponent:=getlongint;
+end;
+
+
+procedure tppufile.putpc24(const value: tpc24real);
+begin
+  putbyte(ord(value.valid));
+  putbyte(ord(value.negative));
+  putint64(int64(value.significand));
+  putlongint(value.exponent);
+  putbyte(ord(value.scaled));
+  putint64(int64(value.scaled_significand));
+  putlongint(value.scaled_exponent);
+end;
+
 
 constructor tppufile.Create(const fn:string);
 begin

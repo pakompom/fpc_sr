@@ -372,6 +372,14 @@ implementation
               else
                 p1:=crealconstnode.create(pbestreal(p.value.valueptr)^,p.constdef);
               trealconstnode(p1).pc24_value:=p.pc24_value;
+{$if sizeof(extended)<10}
+              { A named Extended constant keeps its declaration's exact value
+                even when the consuming expression uses ordinary arithmetic. }
+              if not (cs_legacy_pc24 in p1.localswitches) and
+                 is_extended(p.constdef) and p.pc24_value.valid and
+                 not pc24_exact_double(p.pc24_value) then
+                include(p1.localswitches,cs_legacy_pc24);
+{$endif}
             end;
           constset :
             begin
@@ -468,13 +476,7 @@ implementation
         inherited ppuload(t,ppufile);
         ppufile.getderef(typedefderef);
         value_real:=ppufile.getreal;
-        pc24_value.valid:=ppufile.getbyte<>0;
-        pc24_value.negative:=ppufile.getbyte<>0;
-        pc24_value.significand:=qword(ppufile.getint64);
-        pc24_value.exponent:=ppufile.getlongint;
-        pc24_value.scaled:=ppufile.getbyte<>0;
-        pc24_value.scaled_significand:=qword(ppufile.getint64);
-        pc24_value.scaled_exponent:=ppufile.getlongint;
+        ppufile.getpc24(pc24_value);
         i:=ppufile.getint64;
         value_currency:=PCurrency(@i)^;
         lab_real:=tasmlabel(ppufile.getasmsymbol);
@@ -486,13 +488,7 @@ implementation
         inherited ppuwrite(ppufile);
         ppufile.putderef(typedefderef);
         ppufile.putreal(value_real);
-        ppufile.putbyte(ord(pc24_value.valid));
-        ppufile.putbyte(ord(pc24_value.negative));
-        ppufile.putint64(int64(pc24_value.significand));
-        ppufile.putlongint(pc24_value.exponent);
-        ppufile.putbyte(ord(pc24_value.scaled));
-        ppufile.putint64(int64(pc24_value.scaled_significand));
-        ppufile.putlongint(pc24_value.scaled_exponent);
+        ppufile.putpc24(pc24_value);
         ppufile.putint64(PInt64(@value_currency)^);
         ppufile.putasmsymbol(lab_real);
       end;
@@ -654,25 +650,31 @@ implementation
       end;
 
     function trealconstnode.emit_pc24_binary80(tcb:ttai_typedconstbuilder; def:tdef):boolean;
-{$ifndef llvm}
       var
+{$ifdef llvm}
+        data: tai_realconst;
+{$else}
         binary80: tpc24binary80;
         bytes80: array[0..15] of byte;
 {$endif llvm}
       begin
-{$ifndef llvm}
         if is_extended(def) and pc24_value.valid and
            (cs_legacy_pc24 in localswitches) and
            (target_info.cpu in [systems.cpu_i386,systems.cpu_x86_64]) then
           begin
             { Typed constants must retain the same exact bits as literals. }
+{$ifdef llvm}
+            data:=tai_realconst.create_s80real(value_real,def.size);
+            pc24_binary80_parts(pc24_value,data.value.s80bits.low,data.value.s80bits.high);
+            tcb.emit_tai(data,def);
+{$else}
             binary80:=pc24_to_binary80(pc24_value);
             fillchar(bytes80,sizeof(bytes80),0);
             move(binary80,bytes80,sizeof(binary80));
             tcb.emit_tai(tai_string.create_data(@bytes80,def.size,false),def);
+{$endif llvm}
             exit(true);
           end;
-{$endif llvm}
         result:=false;
       end;
 

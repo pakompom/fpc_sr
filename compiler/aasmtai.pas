@@ -818,7 +818,12 @@ interface
             case tairealconsttype of
               aitrealconst_s32bit: (s32val: ts32real);
               aitrealconst_s64bit: (s64val: ts64real);
+{$ifdef llvm}
+              { Keep target bits separately when host Extended is only Double. }
+              aitrealconst_s80bit: (s80val: ts80real; s80bits: tllvmextendedbits);
+{$else}
               aitrealconst_s80bit: (s80val: ts80real);
+{$endif}
               aitrealconst_s128bit: (s128val: ts128real);
               aitrealconst_s64comp: (s64compval: ts64comp);
           end;
@@ -2322,6 +2327,9 @@ implementation
         realtyp:=aitrealconst_s80bit;
         savesize:=_savesize;
         value.s80val:=val;
+{$ifdef llvm}
+        value.s80bits:=llvm_extended_bits(val);
+{$endif}
       end;
 
 
@@ -2358,7 +2366,12 @@ implementation
           aitrealconst_s64bit:
             value.s64val:=ppufile.getreal;
           aitrealconst_s80bit:
-            value.s80val:=ppufile.getreal;
+            begin
+              value.s80val:=ppufile.getreal;
+{$ifdef llvm}
+              value.s80bits:=llvm_extended_bits(value.s80val);
+{$endif}
+            end;
           aitrealconst_s128bit:
             value.s128val:=ppufile.getreal;
           aitrealconst_s64comp:

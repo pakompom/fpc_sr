@@ -433,11 +433,8 @@ implementation
 
 
 {$ifdef cpuextended}
-    function llvmextendedtostr(const e: extended): TSymStr;
-      var
-        bits: tllvmextendedbits;
+    function llvmextendedtostr(const bits: tllvmextendedbits): TSymStr;
       begin
-        bits:=llvm_extended_bits(e);
         { hex format is always big endian in llvm }
         result:='0xK'+hexstr(bits.high,4)+hexstr(bits.low,16);
       end;
@@ -507,7 +504,7 @@ implementation
 {$ifdef cpuextended}
          top_extended80:
            begin
-             result:='0xK'+hexstr(o.eval.high,4)+hexstr(o.eval.low,16);
+             result:=llvmextendedtostr(o.eval);
            end;
 {$endif cpuextended}
          top_undef:
@@ -969,7 +966,6 @@ implementation
               aitrealconst_s64bit:
                 writer.AsmWriteLn(asminfo^.comment+'value: '+double2str(tai_realconst(hp).value.s64val));
 {$ifdef cpuextended}
-              { can't write full 80 bit floating point constants yet on non-x86 }
               aitrealconst_s80bit:
                 writer.AsmWriteLn(asminfo^.comment+'value: '+extended2str(tai_realconst(hp).value.s80val));
 {$endif cpuextended}
@@ -987,7 +983,7 @@ implementation
             writer.AsmWriteln(llvmdoubletostr(hp.value.s64val));
 {$ifdef cpuextended}
           aitrealconst_s80bit:
-            writer.AsmWrite(llvmextendedtostr(hp.value.s80val));
+            writer.AsmWrite(llvmextendedtostr(hp.value.s80bits));
 {$endif defined(cpuextended)}
           aitrealconst_s64comp:
             { handled as int64 most of the time in llvm }

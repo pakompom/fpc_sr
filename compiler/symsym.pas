@@ -2999,13 +2999,7 @@ implementation
                new(pd);
                pd^:=ppufile.getreal;
                value.valueptr:=pd;
-               pc24_value.valid:=ppufile.getbyte<>0;
-               pc24_value.negative:=ppufile.getbyte<>0;
-               pc24_value.significand:=qword(ppufile.getint64);
-               pc24_value.exponent:=ppufile.getlongint;
-               pc24_value.scaled:=ppufile.getbyte<>0;
-               pc24_value.scaled_significand:=qword(ppufile.getint64);
-               pc24_value.scaled_exponent:=ppufile.getlongint;
+               ppufile.getpc24(pc24_value);
              end;
            constset :
              begin
@@ -3132,13 +3126,7 @@ implementation
              begin
                ppufile.putderef(constdefderef);
                ppufile.putreal(pbestreal(value.valueptr)^);
-               ppufile.putbyte(ord(pc24_value.valid));
-               ppufile.putbyte(ord(pc24_value.negative));
-               ppufile.putint64(int64(pc24_value.significand));
-               ppufile.putlongint(pc24_value.exponent);
-               ppufile.putbyte(ord(pc24_value.scaled));
-               ppufile.putint64(int64(pc24_value.scaled_significand));
-               ppufile.putlongint(pc24_value.scaled_exponent);
+               ppufile.putpc24(pc24_value);
              end;
            constset :
              begin

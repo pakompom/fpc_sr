@@ -34,6 +34,7 @@ function pc24_from_int(v: int64): tpc24real;
 function pc24_from_uint(v: qword): tpc24real;
 function pc24_to_double(const r: tpc24real): double;
 function pc24_to_extended(const r: tpc24real): extended;
+procedure pc24_binary80_parts(const r: tpc24real; out significand: qword; out sign_exponent: word);
 function pc24_to_binary80(const r: tpc24real): tpc24binary80;
 function pc24_exact_double(const r: tpc24real): boolean;
 function pc24_exact_single(const r: tpc24real): boolean;
@@ -282,64 +283,46 @@ begin
   if (length(den.limbs)=0) or (precision=0) or (precision>64) then exit;
   result.valid:=true; result.negative:=negative;
   if length(num.limbs)=0 then exit;
-  e:=bits(num)-bits(den);
-  if e>=0 then
-    begin if cmp(num,shift(den,e))<0 then dec(e); end
-  else if cmp(shift(num,-e),den)<0 then dec(e);
-  s:=precision-1-e;
-  if s>=0 then num:=shift(num,s) else den:=shift(den,-s);
-  q:=roundratio(num,den);
-  if bits(q)>precision then begin q:=shift(q,-1); inc(e); end;
-  result.significand:=uq(shift(q,64-precision));
+  { A host significand already fits. Normalization is exact, so neither
+    big-integer division nor rounding is needed. }
+  if (precision=64) and (length(num.limbs)<=2) and
+     (length(den.limbs)=1) and (den.limbs[0]=1) then
+    begin
+      e:=bits(num)-1;
+      result.significand:=uq(num) shl (63-e);
+    end
+  else
+    begin
+      e:=bits(num)-bits(den);
+      if e>=0 then
+        begin if cmp(num,shift(den,e))<0 then dec(e); end
+      else if cmp(shift(num,-e),den)<0 then dec(e);
+      s:=precision-1-e;
+      if s>=0 then num:=shift(num,s) else den:=shift(den,-s);
+      q:=roundratio(num,den);
+      if bits(q)>precision then begin q:=shift(q,-1); inc(e); end;
+      result.significand:=uq(shift(q,64-precision));
+    end;
   result.exponent:=e+scale-63;
   { Do not invent an infinity, subnormal binary80, or wrapped exponent. }
   if (result.exponent < -16445) or (result.exponent>16320) then result.valid:=false;
 end;
 
-function pc24_from_decimal(const s: string; out r: tpc24real): boolean;
-var n,d: tnat; i,fracdigits,exponent,esign,digits: longint;
-    neg,dot: boolean;
+function pc24_power10(power: longint): tpc24real;
+var product,factor: tnat; n: longint;
 begin
-  fillchar(r,sizeof(r),0);
-  n:=bn(0); d:=bn(1); i:=1; fracdigits:=0; neg:=false; dot:=false; digits:=0;
-  if (i<=length(s)) and (s[i] in ['+','-']) then
-    begin neg:=s[i]='-'; inc(i); end;
-  while i<=length(s) do
+  { Build 5^power exactly. fromratio supplies the 2^power factor and
+    performs the single binary80 rounding required for a table entry. }
+  product:=bn(1);
+  factor:=bn(5);
+  n:=power;
+  while n>0 do
     begin
-      if s[i]='.' then
-        begin if dot then exit(false); dot:=true; end
-      else if s[i] in ['0'..'9'] then
-        begin
-          n:=n*bn(10)+bn(ord(s[i])-ord('0'));
-          inc(digits); if dot then inc(fracdigits);
-        end
-      else break;
-      inc(i);
+      if odd(n) then product:=product*factor;
+      n:=n shr 1;
+      if n>0 then factor:=factor*factor;
     end;
-  if digits=0 then exit(false);
-  exponent:=0;
-  if (i<=length(s)) and (s[i] in ['e','E']) then
-    begin
-      inc(i); esign:=1;
-      if (i<=length(s)) and (s[i] in ['+','-']) then
-        begin if s[i]='-' then esign:=-1; inc(i); end;
-      digits:=0;
-      while (i<=length(s)) and (s[i] in ['0'..'9']) do
-        begin
-          exponent:=exponent*10+ord(s[i])-ord('0');
-          if exponent>6000 then exit(false);
-          inc(i); inc(digits);
-        end;
-      if digits=0 then exit(false);
-      exponent:=exponent*esign;
-    end;
-  if i<=length(s) then exit(false);
-  exponent:=exponent-fracdigits;
-  if abs(exponent)>6000 then exit(false);
-  for i:=1 to abs(exponent) do
-    if exponent>=0 then n:=n*bn(5) else d:=d*bn(5);
-  r:=fromratio(n,d,exponent,neg,64);
-  result:=r.valid;
+  result:=fromratio(product,bn(1),power,false,64);
 end;
 
 function pc24_from_uint(v: qword): tpc24real;
@@ -347,7 +330,7 @@ begin result:=fromratio(bn(v),bn(1),0,false,64); end;
 
 function pc24_from_delphi_decimal(const s: string; out r: tpc24real): boolean;
 var i,j,fraction,exponent,esign,digits,power: longint;
-    negative,dot: boolean; digit,work,factor: tpc24real; text: string;
+    negative,dot: boolean; digit,work,factor: tpc24real;
     operation: char;
 begin
   fillchar(r,sizeof(r),0);
@@ -360,8 +343,8 @@ begin
           if j<32 then power:=j
           else if j<47 then power:=(j-31)*32
           else power:=(j-46)*512;
-          str(power,text);
-          if not pc24_from_decimal('1e'+text,decimalpowers[j]) then exit(false);
+          decimalpowers[j]:=pc24_power10(power);
+          if not decimalpowers[j].valid then exit(false);
         end;
       decimalpowersready:=true;
     end;
@@ -509,8 +492,8 @@ begin
 end;
 {$endif}
 
-function pc24_to_binary80(const r: tpc24real): tpc24binary80;
-var significand: qword; sign_exponent: word; exponent,i: longint;
+procedure pc24_binary80_parts(const r: tpc24real; out significand: qword; out sign_exponent: word);
+var exponent: longint;
 begin
   significand:=0;
   sign_exponent:=0;
@@ -535,6 +518,12 @@ begin
         end;
     end;
   if r.negative then sign_exponent:=sign_exponent or $8000;
+end;
+
+function pc24_to_binary80(const r: tpc24real): tpc24binary80;
+var significand: qword; sign_exponent: word; i: longint;
+begin
+  pc24_binary80_parts(r,significand,sign_exponent);
   { x87 storage is little-endian, independently of the compiler host. }
   for i:=0 to 7 do
     result[i]:=significand shr (i*8);

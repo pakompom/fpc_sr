@@ -30,7 +30,7 @@ uses
   { do include symconst and globtype now before splitting 2.5 PM 2011-06-15 }
   cutils,
   SysUtils,
-  constexp,
+  constexp,pc24const,
   symconst,
   ppu,
   entfile,
@@ -3751,6 +3751,7 @@ var
   ws: widestring;
   guid : tguid;
   realvalue : ppureal;
+  pc24value : tpc24real;
   doublevalue : double;
   singlevalue : single;
   extvalue : extended;
@@ -3786,6 +3787,15 @@ begin
            begin
              readcommonsym('NameSpace symbol ');
              write([space,'  Hidden Unit : ']);
+             readderef('');
+           end;
+
+         ibsymrefsym :
+           begin
+             readcommonsym('Symbol reference ');
+             write([space,'       Symbol : ']);
+             readderef('');
+             write([space,'        Field : ']);
              readderef('');
            end;
 
@@ -3877,7 +3887,7 @@ begin
                    readderef('',constdef.TypeRef);
                    write([space,'        Value : ']);
                    { Binary80 provenance follows the host-sized real value. }
-                   len:=entryleft-27;
+                   len:=entryleft-PPUPC24Size;
                    if len=sizeof(ppureal) then
                      begin
                        realvalue:=getrealsize(sizeof(ppureal));
@@ -3910,13 +3920,14 @@ begin
                        realvalue:=0.0;
                        WriteError('Error reading real value');
                      end;
-                   writeln([space,' PC24 valid   : ',getbyte<>0]);
-                   writeln([space,' PC24 negative: ',getbyte<>0]);
-                   writeln([space,' PC24 mantissa: ',qword(getint64)]);
-                   writeln([space,' PC24 exponent: ',getlongint]);
-                   writeln([space,' PC24 scaled  : ',getbyte<>0]);
-                   writeln([space,' PC24 raw mant: ',qword(getint64)]);
-                   writeln([space,' PC24 raw exp : ',getlongint]);
+                   getpc24(pc24value);
+                   writeln([space,' PC24 valid   : ',pc24value.valid]);
+                   writeln([space,' PC24 negative: ',pc24value.negative]);
+                   writeln([space,' PC24 mantissa: ',pc24value.significand]);
+                   writeln([space,' PC24 exponent: ',pc24value.exponent]);
+                   writeln([space,' PC24 scaled  : ',pc24value.scaled]);
+                   writeln([space,' PC24 raw mant: ',pc24value.scaled_significand]);
+                   writeln([space,' PC24 raw exp : ',pc24value.scaled_exponent]);
                  end;
                constset :
                  begin

@@ -661,7 +661,18 @@ begin
         begin
           HasDoReload:=true;
           if not tppumodule(m).canreload(firstwaiting,true) then
-            exit;
+            begin
+              { If a compiled implementation needs a missing interface,
+                restarting this source can expose its own interface to the
+                cycle. Try once per unit before the general fallback. }
+              if (m.state=ms_compiled_waitcrc) and (m.compilecount=1) and
+                  not m.findusedunit(firstwaiting).in_interface then
+                begin
+                  recompile_module(m);
+                  exit(true);
+                end;
+              exit;
+            end;
         end;
       m:=m.scc_next;
     end;
@@ -1240,10 +1251,14 @@ begin
         {$ENDIF}
         if (m.state<ms_processed) and cancontinue(m,firstwaiting) then
           begin
-            { prefer do_reload, then pas, last ppu }
+            { Prefer reloads, then sources. Load PPU interfaces before their
+              implementations to avoid resolving references that a pending
+              source change may invalidate across a cycle. }
             if (best=nil)
                 or m.do_reload
-                or (not best.do_reload and best.fromppu and not m.fromppu)
+                or (not best.do_reload and best.fromppu
+                    and (not m.fromppu or
+                         (best.interface_compiled and not m.interface_compiled)))
             then
               best:=m;
           end;

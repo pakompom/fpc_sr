@@ -4,7 +4,7 @@ unit cycle2_changeb_crc_ant;
 
 interface
 
-uses cycle2_changeb_crc_bird;
+uses cycle2_changeb_crc_bird, cycle2_changeb_crc_cat;
 
 function Crawl(w : word): word;
 

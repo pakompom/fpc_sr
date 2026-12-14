@@ -57,7 +57,7 @@ type
     procedure TestCycle3_ChangeC; // prog->ant->bird->cat, cat.impl->ant, change cat same crc
     procedure TestCycle3_ChangeC_Intf; // prog->ant->bird->cat, cat.impl->ant, change cat interface crc
     procedure TestCycleImpl3_ChangeC; // prog->ant.impl->bird.impl->cat, cat.impl->ant, change cat
-    procedure TestCycle2_ChangeB_CRC; // prog->ant->bird, bird.impl->ant, change bird crc
+    procedure TestCycle2_ChangeB_CRC; // change bird CRC, keep cat in adjacent cycle
     procedure TestCycle22_ChangeC_CRC; // prog->ant->bird->cat, bird.impl->ant, cat.impl->bird, change cat crc
     procedure TestCycle32_ChangeC_CRC; // prog->ant->bird->cat, bird.impl->ant, cat.impl->bird+ant, change cat crc
     procedure TestBug41457; // two cycles of size 2 and 3
@@ -842,7 +842,7 @@ begin
 end;
 
 procedure TTestRecompile.TestCycle2_ChangeB_CRC;
-// prog->ant->bird, bird.impl->ant, change bird
+// ant uses bird and cat. Both implementations use ant.
 var
   Dir: String;
 begin
@@ -857,12 +857,14 @@ begin
   Step:='First compile';
   CleanOutputDir;
   Compile;
-  CheckCompiled(['cycle2_changeb_crc_prg.pas','cycle2_changeb_crc_ant.pas','cycle2_changeb_crc_bird.pas']);
+  CheckCompiled(['cycle2_changeb_crc_prg.pas','cycle2_changeb_crc_ant.pas',
+                 'cycle2_changeb_crc_bird.pas','cycle2_changeb_crc_cat.pas']);
 
   Step:='Second compile';
   UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   Compile;
-  // the main src is always compiled, bird's crc changed, so ant must be recompiled as well
+  // Bird's changed generic forces ant to recompile. Ant's CRC stays the
+  // same, so cat can reload its references without recompiling.
   CheckCompiled(['cycle2_changeb_crc_prg.pas','cycle2_changeb_crc_ant.pas','cycle2_changeb_crc_bird.pas']);
 end;
 

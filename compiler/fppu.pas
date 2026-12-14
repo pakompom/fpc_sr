@@ -379,6 +379,14 @@ var
               Message2(unit_u_ppu_invalid_long_version,tostr(longversion),tostr(CurrentPPULongVersion),@queuecomment);
               exit;
             end;
+          { Cross compilers with different binary80 support can target
+            the same CPU but store reals at different widths. Reject the
+            unit before reading a misaligned inline tree. }
+          if bytesizeofppureal<>ppufile.getrealbytesize then
+            begin
+              Message(unit_u_ppu_invalid_fpumode,@queuecomment);
+              exit;
+            end;
 {$ifdef i8086}
           { check i8086 memory model flags }
           if (mf_i8086_far_code in moduleflags) <>

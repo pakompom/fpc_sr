@@ -699,6 +699,8 @@ type
     Expr: TPrimitiveExpr; Flags: TResEvalFlags): TResEvalValue of object;
   TPasResEvalParamsHandler = function(Sender: TResExprEvaluator;
     Params: TParamsExpr; Flags: TResEvalFlags): TResEvalValue of object;
+  TPasResEvalTypeHandler = function(Sender: TResExprEvaluator;
+    aType: TPasType; Flags: TResEvalFlags): TResEvalValue of object;
   TPasResEvalRangeCheckElHandler = procedure(Sender: TResExprEvaluator;
     El: TPasElement; var MsgType: TMessageType) of object;
 
@@ -713,6 +715,7 @@ type
     {$endif}
     FOnEvalIdentifier: TPasResEvalIdentHandler;
     FOnEvalParams: TPasResEvalParamsHandler;
+    FOnEvalType: TPasResEvalTypeHandler;
     FOnLog: TPasResEvalLogHandler;
     FOnRangeCheckEl: TPasResEvalRangeCheckElHandler;
   protected
@@ -807,6 +810,7 @@ type
     property OnLog: TPasResEvalLogHandler read FOnLog write FOnLog;
     property OnEvalIdentifier: TPasResEvalIdentHandler read FOnEvalIdentifier write FOnEvalIdentifier;
     property OnEvalParams: TPasResEvalParamsHandler read FOnEvalParams write FOnEvalParams;
+    property OnEvalType: TPasResEvalTypeHandler read FOnEvalType write FOnEvalType;
     property OnRangeCheckEl: TPasResEvalRangeCheckElHandler read FOnRangeCheckEl write FOnRangeCheckEl;
     property AllowedInts: TResEvalTypedInts read FAllowedInts write FAllowedInts;
     {$ifdef FPC_HAS_CPSTRING}
@@ -2664,14 +2668,19 @@ begin
         Flo:=Int / TResEvalUInt(RightValue).UInt;
     revkFloat:
       // int / float
-      try
-        Flo:=Int / TResEvalFloat(RightValue).FloatValue;
-      except
-        Flo:=DivideByZero(Sign(Int),Sign(TResEvalFloat(RightValue).FloatValue))
-      end;
+      if TResEvalFloat(RightValue).FloatValue=0 then
+        Flo:=DivideByZero(Sign(Int),0)
+      else
+        try
+          Flo:=Int / TResEvalFloat(RightValue).FloatValue;
+        except
+          Flo:=DivideByZero(Sign(Int),Sign(TResEvalFloat(RightValue).FloatValue))
+        end;
     revkCurrency:
       begin
       // int / currency
+      if TResEvalCurrency(RightValue).Value=0 then
+        RaiseMsg(20180421164915,nDivByZero,sDivByZero,[],Expr);
       try
         aCurrency:=Int / TResEvalCurrency(RightValue).Value;
       except
@@ -2705,14 +2714,19 @@ begin
         Flo:=UInt / TResEvalUInt(RightValue).UInt;
     revkFloat:
       // uint / float
-      try
-        Flo:=UInt / TResEvalFloat(RightValue).FloatValue;
-      except
-        Flo:=DivideByZero(Sign(UInt),Sign(TResEvalFloat(RightValue).FloatValue))
-      end;
+      if TResEvalFloat(RightValue).FloatValue=0 then
+        Flo:=DivideByZero(Sign(UInt),0)
+      else
+        try
+          Flo:=UInt / TResEvalFloat(RightValue).FloatValue;
+        except
+          Flo:=DivideByZero(Sign(UInt),Sign(TResEvalFloat(RightValue).FloatValue))
+        end;
     revkCurrency:
       begin
       // uint / currency
+      if TResEvalCurrency(RightValue).Value=0 then
+        RaiseMsg(20180421164959,nDivByZero,sDivByZero,[],Expr);
       try
         aCurrency:=UInt / TResEvalCurrency(RightValue).Value;
       except
@@ -2746,14 +2760,19 @@ begin
         Flo:=Flo / TResEvalUInt(RightValue).UInt;
     revkFloat:
       // float / float
-      try
-        Flo:=Flo / TResEvalFloat(RightValue).FloatValue;
-      except
-        Flo:=DivideByZero(Sign(Flo),Sign(TResEvalFloat(RightValue).FloatValue))
-      end;
+      if TResEvalFloat(RightValue).FloatValue=0 then
+        Flo:=DivideByZero(Sign(Flo),0)
+      else
+        try
+          Flo:=Flo / TResEvalFloat(RightValue).FloatValue;
+        except
+          Flo:=DivideByZero(Sign(Flo),Sign(TResEvalFloat(RightValue).FloatValue))
+        end;
     revkCurrency:
       begin
       // float / currency
+      if TResEvalCurrency(RightValue).Value=0 then
+        RaiseMsg(20180421165058,nDivByZero,sDivByZero,[],Expr);
       try
         aCurrency:=Flo / TResEvalCurrency(RightValue).Value;
       except
@@ -2786,18 +2805,24 @@ begin
         aCurrency:=aCurrency / TResEvalUInt(RightValue).UInt;
     revkFloat:
       // currency / float
-      try
-        aCurrency:=aCurrency / TResEvalFloat(RightValue).FloatValue;
-      except
-        RaiseMsg(20180421165237,nDivByZero,sDivByZero,[],Expr);
-      end;
+      if TResEvalFloat(RightValue).FloatValue=0 then
+        RaiseMsg(20180421165237,nDivByZero,sDivByZero,[],Expr)
+      else
+        try
+          aCurrency:=aCurrency / TResEvalFloat(RightValue).FloatValue;
+        except
+          RaiseMsg(20180421165237,nDivByZero,sDivByZero,[],Expr);
+        end;
     revkCurrency:
       // currency / currency
-      try
-        aCurrency:=aCurrency / TResEvalCurrency(RightValue).Value;
-      except
-        RaiseMsg(20180421165252,nDivByZero,sDivByZero,[],Expr);
-      end;
+      if TResEvalCurrency(RightValue).Value=0 then
+        RaiseMsg(20180421165252,nDivByZero,sDivByZero,[],Expr)
+      else
+        try
+          aCurrency:=aCurrency / TResEvalCurrency(RightValue).Value;
+        except
+          RaiseMsg(20180421165252,nDivByZero,sDivByZero,[],Expr);
+        end;
     else
       {$IFDEF VerbosePasResolver}
       writeln('TResExprEvaluator.EvalBinaryDivideExpr currency / ? Left=',LeftValue.AsDebugString,' Right=',RightValue.AsDebugString);
@@ -3963,14 +3988,21 @@ begin
         end;
       revkUInt:
         begin
+        // Note: when FPC compares int64 with qword it converts the qword to an int64
+        if TResEvalUInt(Value).UInt>HighIntAsUInt then
+          begin
+          if AsArray then
+            begin
+            ReleaseEvalValue(Value);
+            continue;
+            end;
+          EmitRangeCheckConst(20170713201306,Value.AsString,
+            '0',IntToStr(High(TMaxPrecInt)),El,mtError);
+          end;
         if Result.ElKind=revskNone then
           Result.ElKind:=revskInt
         else if Result.ElKind<>revskInt then
-          RaiseNotYetImplemented(20170713201230,El)
-        // Note: when FPC compares int64 with qword it converts the qword to an int64
-        else if TResEvalUInt(Value).UInt>HighIntAsUInt then
-          EmitRangeCheckConst(20170713201306,Value.AsString,
-            '0',IntToStr(High(TMaxPrecInt)),El,mtError);
+          RaiseNotYetImplemented(20170713201230,El);
         RangeStart:=TResEvalUInt(Value).UInt;
         RangeEnd:=RangeStart;
         end;
@@ -4040,14 +4072,21 @@ begin
         end;
       revkRangeUInt:
         begin
+        // Note: when FPC compares int64 with qword it converts the qword to an int64
+        if TResEvalRangeUInt(Value).RangeEnd>HighIntAsUInt then
+          begin
+          if AsArray then
+            begin
+            ReleaseEvalValue(Value);
+            continue;
+            end;
+          EmitRangeCheckConst(20170713203034,Value.AsString,
+            '0',IntToStr(High(TMaxPrecInt)),El,mtError);
+          end;
         if Result.ElKind=revskNone then
           Result.ElKind:=revskInt
         else if Result.ElKind<>revskInt then
-          RaiseNotYetImplemented(20170713202934,El)
-        // Note: when FPC compares int64 with qword it converts the qword to an int64
-        else if TResEvalRangeUInt(Value).RangeEnd>HighIntAsUInt then
-          EmitRangeCheckConst(20170713203034,Value.AsString,
-            '0',IntToStr(High(TMaxPrecInt)),El,mtError);
+          RaiseNotYetImplemented(20170713202934,El);
         RangeStart:=TResEvalRangeUInt(Value).RangeStart;
         RangeEnd:=TResEvalRangeUInt(Value).RangeEnd;
         end
@@ -4915,6 +4954,8 @@ begin
     Result:=EvalIfExpr(TIfExpr(Expr),Flags)
   else if C=TCaseExpr then
     Result:=EvalCaseExpr(TCaseExpr(Expr),Flags)
+  else if (C=TInlineTypeExpr) and Assigned(OnEvalType) then
+    Result:=OnEvalType(Self,TInlineTypeExpr(Expr).DestType,Flags)
   else if [refConst,refConstExt]*Flags<>[] then
     RaiseConstantExprExp(20170518213800,Expr);
   {$IFDEF VerbosePasResEval}
@@ -5377,7 +5418,8 @@ begin
   C:=Expr.ClassType;
   Result:=(C=TNilExpr)
        or (C=TBoolConstExpr)
-       or (C=TPrimitiveExpr);
+       or (C=TPrimitiveExpr)
+       or (C=TInlineTypeExpr);
 end;
 
 procedure TResExprEvaluator.EmitRangeCheckConst(id: TMaxPrecInt; const aValue,

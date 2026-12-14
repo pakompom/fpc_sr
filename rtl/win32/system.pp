@@ -38,6 +38,10 @@ interface
 {$linklib clang_rt.builtins-i386}
 {$endif}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 {$ifdef FPC_USE_WIN32_SEH}
   {$define FPC_SYSTEM_HAS_RAISEEXCEPTION}
   {$define FPC_SYSTEM_HAS_RERAISE}

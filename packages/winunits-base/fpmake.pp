@@ -59,6 +59,7 @@ begin
           AddUnit('uxtheme');
           AddInclude('tmschema.inc');
           AddUnit('dwmapi');
+          AddUnit('wmpointer');
           AddUnit('multimon');
           AddUnit('htmlhelp');
           AddUnit('winutils');
@@ -73,6 +74,8 @@ begin
           AddUnit('libkinect10');
           AddUnit('urlmon');
           AddUnit('httpapi');
+          AddUnit('bcrypt');
+          AddUnit('mapi');
           AddUnit('winmanutf8lfn');
         end;
     T:=P.Targets.AddImplicitUnit('activex.pp');
@@ -100,6 +103,7 @@ begin
     T:=P.Targets.AddImplicitUnit('uxtheme.pp');
     T:=P.Targets.AddImplicitUnit('multimon.pp');
     T:=P.Targets.AddImplicitUnit('dwmapi.pp');
+    T:=P.Targets.AddImplicitUnit('wmpointer.pp');
     T:=P.Targets.AddImplicitUnit('htmlhelp.pp');
     T:=P.Targets.AddImplicitUnit('winutils.pp');
     T:=P.Targets.AddImplicitUnit('comserv.pp');
@@ -113,12 +117,14 @@ begin
     T:=P.Targets.AddImplicitUnit('libkinect10.pp');
     T:=P.Targets.AddImplicitUnit('httpapi.pp');
     T.Dependencies.AddInclude('tmschema.inc');
-    T:=P.Targets.AddImplicitUnit('winmanutf8lfn');
+    T:=P.Targets.AddImplicitUnit('bcrypt.pp');
+    T:=P.Targets.AddImplicitUnit('mapi.pp');
+    T:=P.Targets.AddImplicitUnit('winmanutf8lfn.pp');
 
     P.Sources.AddSrcFiles('src/w32default.*', P.Directory);
     P.InstallFiles.Add('src/w32default.res',AllWindowsOSes,'$(unitinstalldir)');
 
-    P.ExamplePath.Add('tests/');
+    P.ExamplePath.Add('examples/');
     P.Targets.AddExampleProgram('testcom1.pp');
     P.Targets.AddExampleProgram('OOTest.pp');
     P.Targets.AddExampleProgram('OOHelper.pp');
@@ -128,7 +134,8 @@ begin
     P.Targets.AddExampleProgram('hhex.pp');
     P.Targets.AddExampleProgram('hhex2.pp');
     P.Targets.AddExampleProgram('hhex3.pp');
-    P.Targets.AddExampleProgram('hhex4.pp');
+    P.Targets.AddExampleProgram('bcryptrandom.pp');
+    P.Targets.AddExampleProgram('bcryptuuid7.pp');
 
     P.NamespaceMap:='namespaces.lst';
 

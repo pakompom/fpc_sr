@@ -1903,6 +1903,9 @@ type
     function TryResolveOperatorOverload(Bin: TBinaryExpr;
       out ResolvedEl: TPasResolverResult;
       var LeftResolved, RightResolved: TPasResolverResult): Boolean; virtual;
+    // True when the compound assignment El (+=, -=, *=, /=) of a structured type has an operator overload.
+    function TryResolveCompoundOperator(El: TPasImplAssign;
+      const LeftResolved, RightResolved: TPasResolverResult): Boolean; virtual;
     function TryResolveUnaryOperator(El: TUnaryExpr;
       var ResolvedEl: TPasResolverResult;
       Flags: TPasResolverComputeFlags): Boolean; virtual;
@@ -2012,6 +2015,8 @@ type
     function CreateExprEvaluator: TResExprEvaluator; virtual;
     function OnExprEvalIdentifier(Sender: TResExprEvaluator;
       Expr: TPrimitiveExpr; Flags: TResEvalFlags): TResEvalValue; virtual;
+    function OnExprEvalType(Sender: TResExprEvaluator;
+      aType: TPasType; Flags: TResEvalFlags): TResEvalValue; virtual;
     function OnExprEvalParams(Sender: TResExprEvaluator;
       Params: TParamsExpr; Flags: TResEvalFlags): TResEvalValue; virtual;
     procedure OnRangeCheckEl(Sender: TResExprEvaluator; El: TPasElement;
@@ -2138,6 +2143,7 @@ type
     procedure SpecializeCaseExpr(GenEl, SpecEl: TCaseExpr);
     procedure SpecializeCaseExprBranch(GenEl, SpecEl: TCaseExprBranch);
     procedure SpecializeTryExceptExpr(GenEl, SpecEl: TTryExceptExpr);
+    procedure SpecializeInlineTypeExpr(GenEl, SpecEl: TInlineTypeExpr);
     procedure SpecializeTryExceptExprOn(GenEl, SpecEl: TTryExceptExprOn);
     procedure SpecializeResString(GenEl, SpecEl: TPasResString);
     procedure SpecializeAliasType(GenEl, SpecEl: TPasAliasType);
@@ -2733,6 +2739,14 @@ type
       LErrorEl: TPasElement; RaiseOnIncompatible: boolean;
       RErrorEl: TPasElement = nil): integer;
     function IsVariableConst(El, PosEl: TPasElement; RaiseIfConst: boolean): boolean; virtual;
+    // Returns the variable whose own storage an l-value writes to, following
+    // record members and static array/string elements, including members
+    // reached via a with-block. Nil if the path goes through a reference
+    // (class, pointer, dynamic array, ...).
+    function GetValueTypeLValueRoot(Expr: TPasElement): TPasElement;
+    // True if the l-value PosEl writes into a member of a for-loop variable
+    // of an enclosing loop, e.g. "for v in a do v.x:=3".
+    function IsForLoopVarMemberWrite(PosEl: TPasElement; RaiseIfConst: boolean): boolean;
     function ResolvedElCanBeVarParam(const ResolvedEl: TPasResolverResult;
       PosEl: TPasElement; RaiseIfConst: boolean = true): boolean;
     // True for a writable string character-index l-value (s[i]) backed by a real
@@ -2819,6 +2833,10 @@ type
     function IsDefinitelyInaccessible(El: TPasElement): boolean;
     function IsDynArray(TypeEl: TPasType; OptionalOpenArray: boolean = true): boolean;
     function IsOpenArray(TypeEl: TPasType): boolean;
+    // Expr, a single value, passed to an open array parameter of type ParamResolved
+    // is an array of one element
+    function IsOpenArraySingleValue(const ParamResolved, ExprResolved: TPasResolverResult;
+      Expr: TPasExpr): boolean;
     function IsDynOrOpenArray(TypeEl: TPasType): boolean;
     function IsArrayOfConst(TypeEl: TPasType): boolean;
     function GetArrayElType(ArrType: TPasArrayType): TPasType;

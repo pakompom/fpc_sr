@@ -517,12 +517,55 @@ end;
 
 {$ifndef FPC_HAS_CHAR_TO_UCHAR}
 {$define FPC_HAS_CHAR_TO_UCHAR}
-Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
+{$ifdef WINDOWS}
+  {$define Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+{$endif WINDOWS}
+
+{$ifndef Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+var
+  CharToUCharCache: record
+    chars: array[ansichar] of unicodechar; { We can investigate the maximum possible value of a resulting codepoint and turn this into a bitpacked array. }
+    cp: TSystemCodePage;
+  end;
+
+{ the managed temporary is kept in a nested routine, so that converting
+  an ASCII character has nothing to finalize }
+function CharToUCharByMove(const ch : AnsiChar): UnicodeChar;
 var
   w: unicodestring;
 begin
-  widestringmanager.Ansi2UnicodeMoveProc(@c,DefaultSystemCodePage,w,1);
-  fpc_Char_To_UChar:=w[1];
+  widestringmanager.Ansi2UnicodeMoveProc(@ch,DefaultSystemCodePage,w,1);
+  CharToUCharByMove:=unicodechar($FFFD); { REPLACEMENT CHARACTER }
+  if length(w)>0 then
+    CharToUCharByMove:=w[1];
+end;
+{$endif not Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+
+Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
+begin
+{$ifdef Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+  if widestringmanager.Ansi2UnicodeBufProc(@c,1,DefaultSystemCodePage,0,@result,1)<=0 then
+    result:=unicodechar($FFFD); { REPLACEMENT CHARACTER }
+{$else Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+  if DefaultSystemCodePage=CharToUCharCache.cp then
+    begin
+      result:=CharToUCharCache.chars[c];
+      if result<>#0 then
+        exit;
+      if c=#0 then { Separate because the previous branch is very likely and this one is very unlikely. }
+        exit;
+    end
+  else
+    begin
+      CharToUCharCache.cp:=DefaultSystemCodePage;
+      FillChar(CharToUCharCache.chars,sizeof(CharToUCharCache.chars),0);
+    end;
+  if not Assigned(widestringmanager.Ansi2UnicodeBufProc)
+    or (widestringmanager.Ansi2UnicodeBufProc(@c,1,DefaultSystemCodePage,0,@result,1)<=0)
+  then
+    result:=CharToUCharByMove(c);
+  CharToUCharCache.chars[c]:=result;
+{$endif Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
 end;
 {$endif FPC_HAS_CHAR_TO_UCHAR}
 
@@ -990,23 +1033,84 @@ function UnicodeFromLocaleChars(CodePage, Flags: Cardinal; LocaleStr: PAnsiChar;
   LocaleStrLen: SizeInt; UnicodeStr: PWideChar; UnicodeStrLen: SizeInt): SizeInt; overload;
 
 var
-  temp: widestring;
-  Len: SizeInt;
+  temp: UnicodeString;
 begin
-  widestringmanager.Ansi2WideMoveProc(LocaleStr,CodePage,temp,LocaleStrLen);
-  Len:=Length(temp);
-  // Only move when we have room.
-  if (UnicodeStrLen>0) then
+  Result:=0;
+  if (LocaleStr=nil) or (LocaleStrLen=0) or (UnicodeStrLen<0) or
+     ((UnicodeStrLen>0) and (UnicodeStr=nil)) then
+    exit;
+  if LocaleStrLen<0 then
+    LocaleStrLen:=IndexByte(LocaleStr^,-1,0)+1;
+  CodePage:=TranslatePlaceholderCP(CodePage);
+  if assigned(widestringmanager.Ansi2UnicodeBufProc) then
     begin
-    if UnicodeStrLen<=Len then
-      Len:=UnicodeStrLen-1;
-    move(temp[1],UnicodeStr^,Len*SizeOf(WideChar));
-    UnicodeStr[Len]:=#0;
+    Result:=widestringmanager.Ansi2UnicodeBufProc(LocaleStr,LocaleStrLen,CodePage,Flags,UnicodeStr,UnicodeStrLen);
+    if Result>=0 then
+      exit;
     end;
-  // Return length
-  result:=len;
+  widestringmanager.Ansi2UnicodeMoveProc(LocaleStr,CodePage,temp,LocaleStrLen);
+  Result:=Length(temp);
+  if UnicodeStrLen=0 then
+    exit;
+  if Result>UnicodeStrLen then
+    exit(0);
+  Move(PUnicodeChar(temp)^,UnicodeStr^,Result*SizeOf(UnicodeChar));
 end;
 {$endif ndef FPC_HAS_UNICODEFROMLOCALECHARS}
+
+{$ifndef FPC_HAS_LOCALECHARSFROMUNICODE}
+{$define FPC_HAS_LOCALECHARSFROMUNICODE}
+function LocaleCharsFromUnicode(CodePage, Flags: Cardinal; UnicodeStr: PWideChar;
+  UnicodeStrLen: SizeInt; LocaleStr: PAnsiChar; LocaleStrLen: SizeInt;
+  DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt; overload;
+
+var
+  temp: RawByteString;
+  back: UnicodeString;
+begin
+  Result:=0;
+  if (UnicodeStr=nil) or (UnicodeStrLen=0) or (LocaleStrLen<0) or
+     ((LocaleStrLen>0) and (LocaleStr=nil)) then
+    exit;
+  if UnicodeStrLen<0 then
+    UnicodeStrLen:=IndexWord(UnicodeStr^,-1,0)+1;
+  CodePage:=TranslatePlaceholderCP(CodePage);
+  if assigned(widestringmanager.Unicode2AnsiBufProc) then
+    begin
+    Result:=widestringmanager.Unicode2AnsiBufProc(UnicodeStr,UnicodeStrLen,CodePage,Flags,LocaleStr,LocaleStrLen,DefaultChar,UsedDefaultChar);
+    if Result>=0 then
+      exit;
+    end;
+  widestringmanager.Unicode2AnsiMoveProc(UnicodeStr,temp,CodePage,UnicodeStrLen);
+  Result:=Length(temp);
+  if assigned(UsedDefaultChar) then
+    begin
+    { a character that did not survive the round trip was replaced }
+    widestringmanager.Ansi2UnicodeMoveProc(PAnsiChar(temp),CodePage,back,Result);
+    UsedDefaultChar^:=(Length(back)<>UnicodeStrLen) or
+                      (CompareWord(PUnicodeChar(back)^,UnicodeStr^,UnicodeStrLen)<>0);
+    end;
+  if LocaleStrLen=0 then
+    exit;
+  if Result>LocaleStrLen then
+    exit(0);
+  Move(PAnsiChar(temp)^,LocaleStr^,Result);
+end;
+{$endif ndef FPC_HAS_LOCALECHARSFROMUNICODE}
+
+function LocaleCharsFromUnicode(const LocaleName: AnsiString; Flags: Cardinal;
+  UnicodeStr: PWideChar; UnicodeStrLen: SizeInt; LocaleStr: PAnsiChar;
+  LocaleStrLen: SizeInt; DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt; overload;
+
+var
+  CP : TSystemCodePage;
+
+begin
+  if not LocaleNameToCodePage(LocaleName,CP) then
+    Result:=0
+  else
+    Result:=LocaleCharsFromUnicode(CP,Flags,UnicodeStr,UnicodeStrLen,LocaleStr,LocaleStrLen,DefaultChar,UsedDefaultChar);
+end;
 
 function UnicodeFromLocaleChars(const LocaleName: AnsiString; Flags: Cardinal;
   LocaleStr: PAnsiChar; LocaleStrLen: SizeInt; UnicodeStr: PWideChar;
@@ -1377,10 +1481,42 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Real_UnicodeStr,code);
     end;
 end;
+
+
+{$ifndef CPU16}
+Function fpc_Val_Single_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Single; [public, alias:'FPC_VAL_SINGLE_UNICODESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Single_UnicodeStr:=0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      int_Val_UnicodeStr_ToShortStr(S,SS);
+      fpc_Val_Single_UnicodeStr:=val_single(SS,code);
+    end;
+end;
+
+
+Function fpc_Val_Double_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Double; [public, alias:'FPC_VAL_DOUBLE_UNICODESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Double_UnicodeStr:=0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      int_Val_UnicodeStr_ToShortStr(S,SS);
+      fpc_Val_Double_UnicodeStr:=val_double(SS,code);
+    end;
+end;
+{$endif CPU16}
 {$endif}
 
 
@@ -1393,8 +1529,8 @@ begin
     code:=256
   else
     begin
-      ss:=ShortString(s);
-      val(ss,fpc_val_enum_unicodestr,code);
+      int_Val_UnicodeStr_ToShortStr(s,ss);
+      fpc_val_enum_unicodestr:=fpc_val_enum_shortstr(str2ordindex,ss,code);
     end;
 end;
 {$endif FPC_STR_ENUM_INTERN}
@@ -1411,7 +1547,7 @@ begin
     end
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Currency_UnicodeStr,code);
     end;
 end;
@@ -1426,8 +1562,8 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
-      Val(SS,fpc_Val_UInt_UnicodeStr,code);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
+      fpc_Val_UInt_UnicodeStr := int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize,{$endif VER3_2}SS,Code);
     end;
 end;
 
@@ -1441,7 +1577,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       fpc_Val_SInt_UnicodeStr := int_Val_SInt_ShortStr(DestSize,SS,Code);
     end;
 end;
@@ -1458,7 +1594,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_qword_UnicodeStr,Code);
     end;
 end;
@@ -1473,7 +1609,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_int64_UnicodeStr,Code);
     end;
 end;
@@ -1491,7 +1627,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_longword_UnicodeStr,Code);
     end;
 end;
@@ -1506,7 +1642,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_longint_UnicodeStr,Code);
     end;
 end;
@@ -1521,7 +1657,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_word_UnicodeStr,Code);
     end;
 end;
@@ -1536,7 +1672,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_smallint_UnicodeStr,Code);
     end;
 end;
@@ -1676,7 +1812,7 @@ begin
 end;
 {$else EXCLUDE_COMPLEX_PROCS}
   var
-    i,j : SizeUInt;
+    i,j,maxj : SizeUInt;
     lw : longword;
   begin
     result:=0;
@@ -1686,7 +1822,11 @@ end;
     j:=0;
     if assigned(Dest) then
       begin
-        while (i<SourceChars) and (j<MaxDestBytes) do
+        if MaxDestBytes=0 then
+          exit;
+        { last byte is reserved for the terminating #0 }
+        maxj:=MaxDestBytes-1;
+        while (i<SourceChars) and (j<maxj) do
           begin
             lw:=ord(Source[i]);
             case lw of
@@ -1697,7 +1837,7 @@ end;
                 end;
               $80..$7ff:
                 begin
-                  if j+1>=MaxDestBytes then
+                  if j+1>=maxj then
                     break;
                   Dest[j]:=AnsiChar($c0 or (lw shr 6));
                   Dest[j+1]:=AnsiChar($80 or (lw and $3f));
@@ -1705,7 +1845,7 @@ end;
                 end;
               $800..$d7ff,$e000..$ffff:
                 begin
-                  if j+2>=MaxDestBytes then
+                  if j+2>=maxj then
                     break;
                   Dest[j]:=AnsiChar($e0 or (lw shr 12));
                   Dest[j+1]:=AnsiChar($80 or ((lw shr 6) and $3f));
@@ -1715,7 +1855,7 @@ end;
               $d800..$dbff:
                 {High Surrogates}
                 begin
-                  if j+3>=MaxDestBytes then
+                  if j+3>=maxj then
                     break;
                   if (i+1<sourcechars) and
                      (word(Source[i+1]) >= $dc00) and
@@ -1734,9 +1874,6 @@ end;
               end;
             inc(i);
           end;
-
-        if j>SizeUInt(MaxDestBytes-1) then
-          j:=MaxDestBytes-1;
 
         Dest[j]:=#0;
       end
@@ -1793,7 +1930,7 @@ begin
 end;
 {$else EXCLUDE_COMPLEX_PROCS}
   var
-    SourcePos,DestPos: SizeUint;
+    SourcePos,DestPos,MaxDestPos: SizeUint;
     UC: int32;
   begin
     if not Assigned(Source) then
@@ -1803,10 +1940,14 @@ end;
 
     if Assigned(Dest) then
       begin
+        if MaxDestChars=0 then
+          exit(0);
+        { last unicodechar is reserved for the terminating #0 }
+        MaxDestPos:=MaxDestChars-1;
         if SourcePos<SourceBytes then { “repeat until false” + “if C then continue else break” is used instead of “while C” + “continue” for better codegen. }
           repeat
             { See generic.inc:Utf8CodePointLen for explanations. Not continuing = invalid or incomplete character. }
-            if DestPos>=MaxDestChars then { Speculate 1 unicodechar. }
+            if DestPos>=MaxDestPos then { Speculate 1 unicodechar. }
               break;
             inc(DestPos);
             UC:=ord(Source[SourcePos]);
@@ -1842,7 +1983,7 @@ end;
                     if Cardinal(UC)<=$10FFFF-$10000 then
                       begin
                         dec(DestPos);
-                        if DestPos+1>=MaxDestChars then { 2 unicodechars. }
+                        if DestPos+1>=MaxDestPos then { 2 unicodechars. }
                           break;
                         Dest[DestPos]:=unicodechar($D800+UC shr 10);
                         Dest[DestPos+1]:=unicodechar($DC00+UC and $3ff);
@@ -1862,8 +2003,7 @@ end;
             Dest[DestPos-1]:='?';
             if SourcePos>=SourceBytes then break; { Do not add a condition to the loop, or “continue”s will jump to it instead of the beginning! }
           until false;
-        if DestPos<MaxDestChars then { Null-terminate... if there is space. Count in result in either case. }
-          Dest[DestPos]:=#0;
+        Dest[DestPos]:=#0;
       end
     else
       { Same as above but without writing Dest. }

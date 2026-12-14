@@ -1,4 +1,3 @@
-src/httpsvlt.pp=namespaced/System.Net.Httpsvlt.pp
 {s*:src/}=namespaced/
 {i+:src/}
 src/resolve.pp=namespaced/System.Net.Resolve.pp
@@ -11,3 +10,4 @@ src/fpsock.pp=namespaced/System.Net.Fpsock.pp
 src/fpsockets.pp=namespaced/System.Net.FPSockets.pp
 src/schannelsspi.pp=namespaced/WinApi.SchannelSSPI.pp
 src/schannelsslsockets.pp=namespaced/System.Net.SchannelSSLSockets.pp
+src/networkframeworksslsockets.pp=namespaced/System.Net.NetworkFrameworkSSLSockets.pp

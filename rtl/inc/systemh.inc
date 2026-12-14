@@ -701,6 +701,25 @@ Type
 { platform-dependent types }
 {$i sysosh.inc}
 
+{$ifndef HAS_TTHREADHANDLE}
+type
+  { Handle of a thread as returned by BeginThread }
+  TThreadHandle = TThreadID;
+{$endif HAS_TTHREADHANDLE}
+
+{$ifndef HAS_CREATE_SUSPENDED}
+const
+  { BeginThread creationFlags: start the thread suspended until ResumeThread }
+  CREATE_SUSPENDED = 4;
+  { BeginThread creationFlags: stacksize is the reserved instead of the committed size }
+  STACK_SIZE_PARAM_IS_A_RESERVATION = $10000;
+{$endif HAS_CREATE_SUSPENDED}
+
+{ The thread manager handles CREATE_SUSPENDED: the OS, or cthreads on unix }
+{$if defined(HAS_CREATE_SUSPENDED) or defined(UNIX)}
+  {$define TM_HAS_CREATE_SUSPENDED}
+{$endif}
+
 { platform-dependent defines }
 {$i rtldefs.inc}
 
@@ -1252,10 +1271,55 @@ function BsrQWord(Const AValue : QWord): cardinal;[internproc:fpc_in_bsr_x];
 function BsrQWord(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
 {$endif FPC_HAS_INTERNAL_BSR_QWORD}
 
-function PopCnt(Const AValue: Byte): Byte;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue: Word): Word;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : DWord): DWord;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : QWord): QWord;[internproc:fpc_in_popcnt_x];
+// Bsf: index of the lowest set bit of AValue, 255 if AValue is 0. Bsr: index of the highest set bit, 255 if AValue is 0.
+{$ifdef FPC_HAS_INTERNAL_BSF_BYTE}
+function Bsf(Const AValue: Byte): Byte;[internproc:fpc_in_bsf_x];
+{$else}
+function Bsf(Const AValue: Byte): Byte;{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSF_BYTE}
+{$ifdef FPC_HAS_INTERNAL_BSR_BYTE}
+function Bsr(Const AValue: Byte): Byte;[internproc:fpc_in_bsr_x];
+{$else}
+function Bsr(Const AValue: Byte): Byte;{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSR_BYTE}
+
+{$ifdef FPC_HAS_INTERNAL_BSF_WORD}
+function Bsf(Const AValue: Word): cardinal;[internproc:fpc_in_bsf_x];
+{$else}
+function Bsf(Const AValue: Word): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSF_WORD}
+{$ifdef FPC_HAS_INTERNAL_BSR_WORD}
+function Bsr(Const AValue: Word): cardinal;[internproc:fpc_in_bsr_x];
+{$else}
+function Bsr(Const AValue: Word): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSR_WORD}
+
+{$ifdef FPC_HAS_INTERNAL_BSF_DWORD}
+function Bsf(Const AValue : DWord): cardinal;[internproc:fpc_in_bsf_x];
+{$else}
+function Bsf(Const AValue : DWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSF_DWORD}
+{$ifdef FPC_HAS_INTERNAL_BSR_DWORD}
+function Bsr(Const AValue : DWord): cardinal;[internproc:fpc_in_bsr_x];
+{$else}
+function Bsr(Const AValue : DWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSR_DWORD}
+
+{$ifdef FPC_HAS_INTERNAL_BSF_QWORD}
+function Bsf(Const AValue : QWord): cardinal;[internproc:fpc_in_bsf_x];
+{$else}
+function Bsf(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSF_QWORD}
+{$ifdef FPC_HAS_INTERNAL_BSR_QWORD}
+function Bsr(Const AValue : QWord): cardinal;[internproc:fpc_in_bsr_x];
+{$else}
+function Bsr(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
+{$endif FPC_HAS_INTERNAL_BSR_QWORD}
+
+function PopCnt(Const AValue: Byte): {$ifdef VER3_2}Byte{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue: Word): {$ifdef VER3_2}Word{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : DWord): {$ifdef VER3_2}DWord{$else}{$ifdef CPUINT64}DWord{$else}AluUInt{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : QWord): {$ifdef VER3_2}QWord{$else}AluUint{$endif};[internproc:fpc_in_popcnt_x];
 
 {$ifndef FPUNONE}
 { float math routines }
@@ -1309,9 +1373,9 @@ Function  BinStr(Val:Longint;cnt:byte):shortstring;
 Function  HexStr(Val:int64;cnt:byte):shortstring;
 Function  OctStr(Val:int64;cnt:byte):shortstring;
 Function  BinStr(Val:int64;cnt:byte):shortstring;
-Function  HexStr(Val:qword;cnt:byte):shortstring;
-Function  OctStr(Val:qword;cnt:byte):shortstring;
-Function  BinStr(Val:qword;cnt:byte):shortstring;
+Function  HexStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
+Function  OctStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
+Function  BinStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$ifdef CPUI8086}
 Function  HexStr(Val:NearPointer):shortstring;
 function  HexStr(Val:NearCsPointer):shortstring;
@@ -1323,7 +1387,7 @@ function  HexStr(Val:NearGsPointer):shortstring;
 Function  HexStr(Val:FarPointer):shortstring;
 Function  HexStr(Val:HugePointer):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$else CPUI8086}
-Function  HexStr(Val:Pointer):shortstring;
+Function  HexStr(Val:Pointer):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$endif CPUI8086}
 
 { AnsiChar functions }
@@ -1755,7 +1819,7 @@ const
   ExceptClsProc     : Pointer = nil;
 {$endif FPC_HAS_FEATURE_EXCEPTIONS}
 {$ifdef ENABLE_UNIT_INIT_TRACKING}
-  UnitInitTrackingProc : TUnitInitTrackProc;
+  UnitInitTrackingProc : TUnitInitTrackProc = nil;
 {$endif ENABLE_UNIT_INIT_TRACKING}
 
 {*****************************************************************************
@@ -1770,6 +1834,29 @@ const
 *****************************************************************************}
 
 {$i rttih.inc}
+
+{*****************************************************************************
+                           Old-style object support
+*****************************************************************************}
+
+{$ifdef FPC_HAS_FEATURE_OBJECTS}
+type
+  PObjectVMT = ^TObjectVMT;
+  PPObjectVMT = ^PObjectVMT;
+  // Start of the VMT of an object type with virtual methods; the virtual method pointers follow it
+  TObjectVMT = record
+    vInstanceSize: SizeInt;
+    // -vInstanceSize
+    vInstanceSize2: SizeInt;
+    // Reference to the parent VMT, nil when the parent has no VMT
+    vParentRef: PPObjectVMT;
+  private
+    function GetvParent: PObjectVMT; inline;
+  public
+    // VMT of the parent object type, nil when the parent has no VMT
+    property vParent: PObjectVMT read GetvParent;
+  end;
+{$endif FPC_HAS_FEATURE_OBJECTS}
 
 {*****************************************************************************
                        Object Pascal support

@@ -297,8 +297,7 @@ unit llvmpara;
       { ARM softfp uses integer registers even for Single. Keep the scalar
         LLVM type on both sides; LLVM lowers it to the target calling ABI. }
       if (assigned(paraloc^.next) {$ifdef arm}or (result.def.typ=floatdef){$endif}) and
-         (result.def.typ in [orddef,enumdef,floatdef]) and
-         ((side=callerside) {$if defined(i386) or defined(arm)}or (side=calleeside){$endif}) then
+         (result.def.typ in [orddef,enumdef,floatdef]) then
         begin
           if not(paraloc^.loc in [LOC_REGISTER,LOC_FPUREGISTER,LOC_MMREGISTER]) then
             internalerror(2019011901);

@@ -67,8 +67,9 @@ interface
           typesymderef    : tderef;
           typeconstr      : tdef;
           typeconstrderef : tderef;
-          { these two are not stored in PPU }
+          { stored in the PPU, so that the module of a specialization can copy the call of its generic's attribute }
           constructorcall : tnode;
+          { not stored in the PPU }
           constructorpd   : tdef;
           paras           : array of tnode;
           constructor ppuload(ppufile:tcompilerppufile);
@@ -86,6 +87,9 @@ interface
           is_bound : Boolean;
           class procedure bind(var dangling,owned:trtti_attribute_list);
           class procedure copyandbind(alist :trtti_attribute_list; var owned : trtti_attribute_list);
+          { as bind, but owned may hold attributes already: dangling's come
+            first }
+          class procedure bind_before(var dangling,owned:trtti_attribute_list);
           procedure addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
           procedure addattribute(attr:trtti_attribute);
           destructor destroy; override;
@@ -165,6 +169,9 @@ interface
           function  OwnerHierarchyName: string; override;
           function  OwnerHierarchyPrettyName: string; override;
           function  fullownerhierarchyname(skipprocparams:boolean;use_pretty : boolean):TSymStr;override;
+          { the name of a type argument in the type information: the unit, the
+            routines a local type is declared in, then the type's own name }
+          function  RttiQualifiedTypeName: string;
 
           function  needs_separate_initrtti:boolean;override;
           function  in_currentunit: boolean;
@@ -1125,14 +1132,26 @@ interface
        end;
 
 
+       { the helpers one push of a record or object symtable added to
+         current_module.extendeddefs }
+       tpushedhelpers = class
+         st : tsymtable;
+         keys : array of TSymStr;
+         defs : array of tdef;
+       end;
+
+
        tdefawaresymtablestack = class(TSymtablestack)
        private
-         procedure add_helpers_and_generics(st:tsymtable;addgenerics:boolean);
+         fpushedhelpers : TFPObjectList;
+         procedure add_helpers_and_generics(st:tsymtable;addgenerics:boolean;added:tpushedhelpers);
          procedure remove_helpers_and_generics(st:tsymtable);inline;
          procedure remove_helpers(st:tsymtable);
+         procedure remove_pushed_helpers(st:tsymtable);
          procedure remove_generics(st:tsymtable);
-         procedure pushcommon(st:tsymtable);inline;
+         procedure pushcommon(st:tsymtable);
        public
+         destructor destroy; override;
          procedure push(st: TSymtable); override;
          procedure pushafter(st,afterst:TSymtable); override;
          procedure pop(st: TSymtable); override;
@@ -1349,7 +1368,7 @@ interface
        x86_m256itype             : tdef;
 
 
-    function make_mangledname(const typeprefix:TSymStr;st:TSymtable;const suffix:TSymStr):TSymStr;
+    function make_mangledname(const typeprefix:TSymStr;st:TSymtable;const suffix:TSymStr;const st_realname:TSymStr=''):TSymStr;
     function make_dllmangledname(const dllname,importname:TSymStr;
                                  import_nr : word; pco : tproccalloption):TSymStr;
 
@@ -1492,7 +1511,11 @@ implementation
 
     function getansistringcodepage:tstringencoding; inline;
       begin
-        if ([cs_explicit_codepage,cs_system_codepage]*current_settings.moduleswitches)<>[] then
+        { the system code page is the source's too, except in a module whose
+          main source file starts with a UTF-8 signature }
+        if cs_system_codepage in current_settings.moduleswitches then
+          result:=systemcodepage_ansistring
+        else if cs_explicit_codepage in current_settings.moduleswitches then
           result:=current_settings.sourcecodepage
         else
           result:=0;
@@ -1524,7 +1547,7 @@ implementation
                 oldstack:=symtablestack;
                 symtablestack:=tsymtablestack.create;
                 symtablestack.push(symtable);
-                current_module.ansistrdef:=cstringdef.createansi(current_settings.sourcecodepage,true);
+                current_module.ansistrdef:=cstringdef.createansi(getansistringcodepage,true);
                 symtablestack.pop(symtable);
                 symtablestack.free;
                 symtablestack:=oldstack;
@@ -1659,13 +1682,40 @@ implementation
         fields := nil;
       end;
 
-    function make_mangledname(const typeprefix:TSymStr;st:TSymtable;const suffix:TSymStr):TSymStr;
+    function make_mangledname(const typeprefix:TSymStr;st:TSymtable;const suffix:TSymStr;const st_realname:TSymStr):TSymStr;
+
+      procedure ConcatenateNames(const left, join:TSymStr; var right:TSymStr);
+        const
+          HASH_LEN=12+2; // incl $H
+        var
+          hash : qword;
+        begin
+         if length(right)>(maxidlen-length(left)-length(join)) then
+           begin
+             hash:=InitFnv64;
+             hash:=UpdateFnv64(hash,right[1],length(right));
+             if length(left)>(maxidlen-HASH_LEN-length(join)) then
+               begin
+                 hash:=UpdateFnv64(hash,join[1],length(join));
+                 hash:=UpdateFnv64(hash,left[1],length(left));
+                 right:='$H'+Base64Mangle(hash);
+               end
+             else
+               right:=left+join+'$H'+Base64Mangle(hash);
+           end
+         else
+           right:=left+join+right;
+        end;
+
       var
         s,
-        prefix : TSymStr;
+        prefix,
+        owner_name : TSymStr;
+        done_realname: boolean;
         hash : qword;
       begin
         prefix:='';
+        done_realname := st_realname = '';
         if not assigned(st) then
          internalerror(200204212);
         repeat
@@ -1692,20 +1742,20 @@ implementation
              else
                prefix:=s;
              st:=st.defowner.owner;
+             done_realname:=true;
            end;
           { object/classes symtable, nested type definitions in classes require the while loop }
           while st.symtabletype in [ObjectSymtable,recordsymtable] do
            begin
              if not (st.defowner.typ in [objectdef,recorddef]) then
               internalerror(200204174);
-             if length(prefix)>(maxidlen-length(tabstractrecorddef(st.defowner).objname^)-3) then
-               begin
-                 hash:=InitFnv64;
-                 hash:=UpdateFnv64(hash,prefix[1],length(prefix));
-                 prefix:='$H'+Base64Mangle(hash);
-               end;
-             prefix:=tabstractrecorddef(st.defowner).objname^+'_$_'+prefix;
+             if not done_realname then
+               owner_name:=st_realname
+             else
+               owner_name:=tabstractrecorddef(st.defowner).objname^;
+             ConcatenateNames(owner_name,'_$_',prefix);
              st:=st.defowner.owner;
+             done_realname:=true;
            end;
           { local classes & interfaces are possible (because of closures)
             or parasymtable for this case:
@@ -1734,15 +1784,42 @@ implementation
           result:=result+typeprefix+'_$';
         { Add P$ for program, which can have the same name as
           a unit }
+        if not done_realname then
+          owner_name:=st_realname
+        else
+          owner_name:=st.name^;
         if (TSymtable(main_module.localsymtable)=st) and
            (not main_module.is_unit) then
-          result:=result+'P$'+st.name^
-        else
-          result:=result+st.name^;
+          result:=result+'P$';
         if prefix<>'' then
-          result:=result+'$_$'+prefix;
+          begin
+             ConcatenateNames(owner_name,'$_$',prefix);
+             Result := Result + prefix;
+          end
+        else
+          Result := Result + owner_name;
+
         if suffix<>'' then
-          result:=result+'_$$_'+suffix;
+          begin
+            { off $ifndef symansistr}
+            if Length(Result)+Length(suffix)+4>maxidlen-1 then
+              begin
+               hash:=InitFnv64;
+               hash:=UpdateFnv64(hash,Result[1],length(Result));
+               prefix:='_$$_';
+               hash:=UpdateFnv64(hash,prefix[1],length(prefix));
+               hash:=UpdateFnv64(hash,suffix[1],length(suffix));
+               if Length(Result)>=maxidlen-4-(high(Base64OfUint64String)-low(Base64OfUint64String)+1)-2 then
+                 result:=copy(result,1,maxidlen-(high(Base64OfUint64String)-low(Base64OfUint64String)+1)-2)+'$H'+Base64Mangle(hash)
+               else
+                 result:=result+'_$$_'
+                   +copy(suffix,1,maxidlen-Length(Result)-4-(high(Base64OfUint64String)-low(Base64OfUint64String)+1)-2)
+                   +'$H'+Base64Mangle(hash);
+              end;
+            { off $endif}
+
+              result:=result+'_$$_'+suffix;
+          end;
         if length(result)>(maxidlen-1) then
           begin
             hash:=InitFnv64;
@@ -1831,13 +1908,13 @@ implementation
            the pushed/popped symtables)
 ****************************************************************************}
 
-    procedure tdefawaresymtablestack.add_helpers_and_generics(st:tsymtable;addgenerics:boolean);
+    procedure tdefawaresymtablestack.add_helpers_and_generics(st:tsymtable;addgenerics:boolean;added:tpushedhelpers);
       var
         s: TSymStr;
         list: TFPObjectList;
         def: tdef;
         sym : tsym;
-        i: integer;
+        i, n: integer;
       begin
         { search the symtable from first to last; the helper to use will be the
           last one in the list }
@@ -1861,6 +1938,14 @@ implementation
                     current_module.extendeddefs.Add(s,list);
                   end;
                 list.Add(def);
+                if assigned(added) then
+                  begin
+                    n:=length(added.keys);
+                    setlength(added.keys,n+1);
+                    setlength(added.defs,n+1);
+                    added.keys[n]:=s;
+                    added.defs[n]:=def;
+                  end;
               end
             else
               begin
@@ -1871,7 +1956,7 @@ implementation
                     (def.typ in [recorddef,objectdef]) and
                     (sto_has_helper in tabstractrecorddef(def).symtable.tableoptions) and
                     not is_owned_by(def,tdef(st.defowner)) then
-                  add_helpers_and_generics(tabstractrecorddef(def).symtable,false);
+                  add_helpers_and_generics(tabstractrecorddef(def).symtable,false,added);
               end;
           end;
       end;
@@ -1921,6 +2006,40 @@ implementation
       end;
 
 
+    { Remove the last occurrence of each helper the latest push of st added. }
+    procedure tdefawaresymtablestack.remove_pushed_helpers(st:tsymtable);
+      var
+        i, j, k: integer;
+        pushed: tpushedhelpers;
+        list: TFPObjectList;
+      begin
+        if not assigned(fpushedhelpers) then
+          exit;
+        for i:=fpushedhelpers.count-1 downto 0 do
+          begin
+            pushed:=tpushedhelpers(fpushedhelpers[i]);
+            if pushed.st<>st then
+              continue;
+            for k:=high(pushed.keys) downto 0 do
+              begin
+                list:=TFPObjectList(current_module.extendeddefs.Find(pushed.keys[k]));
+                if not assigned(list) then
+                  continue;
+                for j:=list.count-1 downto 0 do
+                  if list[j]=pushed.defs[k] then
+                    begin
+                      list.delete(j);
+                      break;
+                    end;
+                if list.count=0 then
+                  current_module.extendeddefs.delete(current_module.extendeddefs.FindIndexOf(pushed.keys[k]));
+              end;
+            fpushedhelpers.delete(i);
+            exit;
+          end;
+      end;
+
+
     procedure tdefawaresymtablestack.remove_generics(st:tsymtable);
       var
         i,j : longint;
@@ -1945,15 +2064,34 @@ implementation
 
 
     procedure tdefawaresymtablestack.pushcommon(st:tsymtable);
+      var
+        pushed: tpushedhelpers;
       begin
+        pushed:=nil;
+        if st.symtabletype in [objectsymtable,recordsymtable] then
+          begin
+            if not assigned(fpushedhelpers) then
+              fpushedhelpers:=TFPObjectList.create(true);
+            pushed:=tpushedhelpers.create;
+            pushed.st:=st;
+            fpushedhelpers.add(pushed);
+          end;
         if (sto_has_generic in st.tableoptions) or
             (
               (st.symtabletype in [globalsymtable,staticsymtable]) and
               (sto_has_helper in st.tableoptions)
             ) then
           { nested helpers will be added as well }
-          add_helpers_and_generics(st,true);
+          add_helpers_and_generics(st,true,pushed);
       end;
+
+
+    destructor tdefawaresymtablestack.destroy;
+      begin
+        fpushedhelpers.free;
+        inherited destroy;
+      end;
+
 
     procedure tdefawaresymtablestack.push(st: TSymtable);
       begin
@@ -1970,7 +2108,14 @@ implementation
     procedure tdefawaresymtablestack.pop(st: TSymtable);
       begin
         inherited pop(st);
-        if (sto_has_generic in st.tableoptions) or
+        if st.symtabletype in [objectsymtable,recordsymtable] then
+          begin
+            { a helper declared in st stays registered for the module }
+            remove_pushed_helpers(st);
+            if sto_has_generic in st.tableoptions then
+              remove_generics(st);
+          end
+        else if (sto_has_generic in st.tableoptions) or
             (
               (st.symtabletype in [globalsymtable,staticsymtable]) and
               (sto_has_helper in st.tableoptions)
@@ -2318,6 +2463,96 @@ implementation
 {$else symansistr}
           _fullownerhierarchyname:=stringdup(result);
 {$endif symansistr}
+      end;
+
+
+    { the symtable the outermost type around def is declared in }
+    function rtti_home_symtable(def:tstoreddef):tsymtable;
+      begin
+        repeat
+          if assigned(def.typesym) then
+            result:=def.typesym.owner
+          else
+            result:=def.owner;
+          if not assigned(result) or
+             not (result.symtabletype in [ObjectSymtable,recordsymtable]) then
+            break;
+          def:=tstoreddef(result.defowner);
+        until false;
+      end;
+
+
+    { the unit or type of a routine, the routines around it, then its name up
+      to an internal '$' suffix; an anonymous function and a main program
+      add no name of their own }
+    function rtti_routine_name(pd:tprocdef):string;
+      var
+        st : tsymtable;
+        module : tmodule;
+        anonymous : boolean;
+        name : string;
+        i : longint;
+      begin
+        anonymous:=(po_anonymous in pd.procoptions) or pd.was_anonymous;
+        st:=pd.owner;
+        { an anonymous function turned into a method of its capturer }
+        if pd.was_anonymous and
+           assigned(pd.struct) then
+          st:=pd.struct.owner;
+        if assigned(st) and
+           (st.symtabletype=localsymtable) and
+           assigned(st.defowner) and
+           (st.defowner.typ=procdef) then
+          result:=rtti_routine_name(tprocdef(st.defowner))
+        else if assigned(pd.struct) and
+           not anonymous then
+          result:=tstoreddef(pd.struct).RttiQualifiedTypeName
+        else
+          begin
+            module:=find_module_from_symtable(st);
+            if not assigned(module) then
+              internalerror(2026121001);
+            result:=module.realmodulename^;
+          end;
+        if anonymous or
+           (pd.proctypeoption in [potype_proginit,potype_unitinit,potype_unitfinalize]) then
+          exit;
+        name:=pd.procsym.realname;
+        if (name<>'') and
+           (name[1]='$') then
+          delete(name,1,1);
+        i:=pos('$',name);
+        if i>0 then
+          setlength(name,i-1);
+        result:=result+'.'+name;
+      end;
+
+
+    function tstoreddef.RttiQualifiedTypeName: string;
+      var
+        st : tsymtable;
+        module : tmodule;
+      begin
+        st:=rtti_home_symtable(self);
+        if assigned(st) and
+           (st.symtabletype=localsymtable) and
+           assigned(st.defowner) and
+           (st.defowner.typ=procdef) then
+          result:=rtti_routine_name(tprocdef(st.defowner))
+        else
+          begin
+            module:=nil;
+            if assigned(st) then
+              module:=find_module_from_symtable(st);
+            if not assigned(module) then
+              internalerror(2026121002);
+            result:=module.realmodulename^;
+          end;
+        if (typ in [recorddef,objectdef]) and
+           not is_funcref(self) then
+          result:=result+'.'+tabstractrecorddef(self).RttiName
+        else
+          result:=result+'.'+typename;
       end;
 
 
@@ -3315,6 +3550,7 @@ implementation
       begin
         for i:=0 to high(paras) do
           paras[i]:=ppuloadnodetree(ppufile);
+        constructorcall:=ppuloadnodetree(ppufile);
       end;
 
 
@@ -3324,6 +3560,7 @@ implementation
       begin
         for i:=0 to high(paras) do
           ppuwritenodetree(ppufile,paras[i]);
+        ppuwritenodetree(ppufile,constructorcall);
       end;
 
 
@@ -3348,6 +3585,8 @@ implementation
         typeconstrderef.build(typeconstr);
         for i:=0 to high(paras) do
           paras[i].buildderefimpl;
+        if assigned(constructorcall) then
+          constructorcall.buildderefimpl;
       end;
 
 
@@ -3359,6 +3598,8 @@ implementation
         typeconstr:=tdef(typeconstrderef.resolve);
         for i:=0 to high(paras) do
           paras[i].derefimpl;
+        if assigned(constructorcall) then
+          constructorcall.derefimpl;
       end;
 
 
@@ -3398,6 +3639,34 @@ implementation
         end;
       current_module.used_rtti_attrs.concatlistcopy(owned.rtti_attributes);
     end;
+
+
+    class procedure trtti_attribute_list.bind_before(var dangling,owned:trtti_attribute_list);
+      var
+        i : longint;
+      begin
+        if not assigned(owned) then
+          begin
+            bind(dangling,owned);
+            exit;
+          end;
+        if not assigned(dangling) then
+          exit;
+        if dangling.is_bound then
+          internalerror(2026111601);
+        if assigned(dangling.rtti_attributes) then
+          begin
+            current_module.used_rtti_attrs.concatlistcopy(dangling.rtti_attributes);
+            if not assigned(owned.rtti_attributes) then
+              owned.rtti_attributes:=TFPObjectList.Create(true);
+            for i:=dangling.rtti_attributes.count-1 downto 0 do
+              owned.rtti_attributes.insert(0,dangling.rtti_attributes[i]);
+            { the attributes belong to owned now }
+            dangling.rtti_attributes.OwnsObjects:=false;
+          end;
+        dangling.free;
+        dangling:=nil;
+      end;
 
 
     procedure trtti_attribute_list.addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
@@ -4300,8 +4569,9 @@ implementation
 
     constructor tsetdef.create(def: tdef; low, high: asizeint; doregister: boolean);
       var
-        setallocbits: aint;
-        packedsavesize: aint;
+        { asizeint: aint is too small on 8/16 bit CPUs for sets of up to 8 KB }
+        setallocbits: asizeint;
+        packedsavesize: asizeint;
         actual_setalloc: ShortInt;
       begin
          inherited create(setdef,doregister);
@@ -4322,7 +4592,14 @@ implementation
              else if (high<256) then
                savesize:=32
              else
-               savesize:=(high+7) div 8
+               begin
+                 { there is no layout to be compatible with for sets with elements
+                   >255, so allocate only the bytes containing elements }
+                 setbase:=low and not(7);
+                 savesize:=(high+8-setbase) div 8;
+                 if savesize=3 then
+                   savesize:=4;
+               end;
            end
          else
            begin
@@ -4697,7 +4974,7 @@ implementation
 
         if (cachedelecount = 0) then
           begin
-            if ado_isconststring in arrayoptions then
+            if highrange<lowrange then
               size := 0
             else
               size := -1;
@@ -4976,11 +5253,12 @@ implementation
                   def:=tconstsym(sym).constdef
                 else
                   def:=ttypesym(sym).typedef;
-                paramname:=module.realmodulename^;
-                if def.typ in [objectdef,recorddef] then
-                  paramname:=paramname+'.'+tabstractrecorddef(def).rttiname
+                if assigned(def.typesym) then
+                  paramname:=tstoreddef(def).RttiQualifiedTypeName
+                else if def.typ in [objectdef,recorddef] then
+                  paramname:=module.realmodulename^+'.'+tabstractrecorddef(def).rttiname
                 else
-                  paramname:=paramname+'.'+def.typename;
+                  paramname:=module.realmodulename^+'.'+def.typename;
                 if length(fullparas)+commacount[i>0]+length(paramname)>maxlength then
                   begin
                     if i>0 then

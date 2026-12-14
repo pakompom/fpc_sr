@@ -3386,8 +3386,14 @@ begin
                 end;
                 inc(j);
               end
-            else
-              paratargetdbg:=dbg_dwarf2;
+            { Do not change dbg_dwarfX down to dbg_dwarf2 }
+            else if not (paratargetdbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+              { for -gw use default target_info.dbg if it is one of dwarf versions }
+              if (target_info.dbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+                paratargetdbg:=target_info.dbg
+              else
+              { otherwise use lowest dwarf version }
+                paratargetdbg:=dbg_dwarf2;
           end;
         else
           IllegalPara(opt);
@@ -3699,6 +3705,11 @@ begin
               exclude(init_settings.localswitches,cs_do_assertion)
             else
               include(init_settings.localswitches,cs_do_assertion);
+          'b' :
+            If UnsetBool(More, j, opt, false) then
+              exclude(init_settings.globalswitches,cs_skip_shebang)
+            else
+              include(init_settings.globalswitches,cs_skip_shebang);
           'c' :
             If UnsetBool(More, j, opt, false) then
               exclude(init_settings.moduleswitches,cs_support_c_operators)
@@ -3803,7 +3814,8 @@ begin
           '-' :
             begin
               init_settings.globalswitches:=init_settings.globalswitches - [cs_constructor_name,cs_support_exceptions,
-                                                                            cs_support_vectors,cs_load_fpcylix_unit];
+                                                                            cs_support_vectors,cs_load_fpcylix_unit,
+                                                                            cs_skip_shebang];
 
               init_settings.localswitches:=init_settings.localswitches - [cs_do_assertion,cs_do_inline, cs_refcountedstrings,
                                                                           cs_typed_addresses];
@@ -5242,11 +5254,11 @@ begin
   { add unit environment and exepath to the unit search path }
   if inputfilepath<>'' then
    Unitsearchpath.AddPath(inputfilepath,true);
-  if not disable_configfile then
+  if (target_info.unit_env <> '') and not disable_configfile then
     begin
       env:=GetEnvironmentVariable(target_info.unit_env);
       if env<>'' then
-        UnitSearchPath.AddPath(GetEnvironmentVariable(target_info.unit_env),false);
+        UnitSearchPath.AddPath(env,false);
     end;
 
 {$ifdef Unix}
@@ -5309,7 +5321,8 @@ begin
     begin
       if (option.paratargetasm=as_default) then
         begin
-          if (target_info.endian<>source_info.endian) then
+          if (target_info.endian<>source_info.endian) and
+             not (af_supports_cross_endian in target_asm.flags) then
             option.paratargetasm:=target_info.assemextern
           else
             option.paratargetasm:=target_info.assem;
@@ -5332,11 +5345,14 @@ begin
           exclude(init_settings.moduleswitches,cs_debuginfo);
         end;
       { Some assemblers, like clang, do not support
-        stabs debugging format, switch to dwordé in that case }
+        stabs debugging format, switch to dwarf in that case }
       if (af_no_stabs in asminfos[option.paratargetasm]^.flags) and
          (option.paratargetdbg=dbg_stabs) then
         begin
-          option.paratargetdbg:=dbg_dwarf2;
+          if (target_info.dbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+            option.paratargetdbg:=target_info.dbg
+          else
+            option.paratargetdbg:=dbg_dwarf2;
         end;
     end;
 
@@ -5347,13 +5363,17 @@ begin
   if (option.paratargetdbg<>dbg_none) then
     if not set_target_dbg(option.paratargetdbg) then
       Message(option_w_unsupported_debug_format);
+  { Add a macro with used debug format }
+  if target_dbg.id<>dbg_none then
+    def_system_macro('FPC_DEBUG_'+target_dbg.idtxt);
 
   { switch assembler if it's binary and we got -a on the cmdline }
   if (af_outputbinary in target_asm.flags) and
      ((cs_asm_leave in init_settings.globalswitches) or
       { if -s is passed, we shouldn't call the internal assembler }
       (cs_asm_extern in init_settings.globalswitches)) or
-      ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian)) then
+      ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian) and
+       not (af_supports_cross_endian in target_asm.flags)) then
    begin
      if ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian)) then
        begin
@@ -6002,7 +6022,8 @@ begin
 
   if not option.LinkTypeSetExplicitly then
     set_default_link_type;
-  if source_info.endian<>target_info.endian then
+  if (source_info.endian<>target_info.endian) and
+     not (tf_supports_cross_endian_internal_linker in target_info.flags) then
     begin
       if option.LinkInternSetExplicitly then
         Message(link_w_unsupported_cross_endian_internal_linker)

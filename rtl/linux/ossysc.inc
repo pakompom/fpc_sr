@@ -15,12 +15,32 @@
  ****************************************************************************
 }
 
+{$i time64.inc}
+
 {*****************************************************************************
                      --- Main:The System Call Self ---
 *****************************************************************************}
 
 function Fptime(tloc:pTime_t): Time_t; [public, alias : 'FPC_SYSC_TIME'];
-{$if defined(generic_linux_syscalls) or defined(FPC_USEGETTIMEOFDAY)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+var
+  kts : kernel_timespec;
+  t   : time_t;
+begin
+  Fptime:=-1;
+  if do_syscall(syscall_nr_clock_gettime64,time64_clock_realtime,TSysParam(@kts))<0 then
+    exit;
+  if (kts.tv_sec<low(time_t)) or (kts.tv_sec>high(time_t)) then
+    begin
+      time64_seterrno(ESysEOVERFLOW);
+      exit;
+    end;
+  t:=time_t(kts.tv_sec);
+  if assigned(tloc) then
+    tloc^:=t;
+  Fptime:=t;
+end;
+{$elseif defined(generic_linux_syscalls) or defined(FPC_USEGETTIMEOFDAY)}
 VAR tv     : timeval;
     tz     : timezone;
     retval : longint;
@@ -373,7 +393,7 @@ begin
 {$endif}
   { the -8 stems from the fact that the adress is supposed to be a value from a sub-routine
     call stored into register %i7 to which +8 is added upon return }
-  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(8));
+  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(KERNEL_SIGSET_SIZE));
 {$else not (defined(cpusparc) or defined(cpusparc64))}
 {$ifdef NEED_USER_TRAMPOLINE}
   if new_action <> nil then
@@ -393,11 +413,7 @@ begin
 {$endif}
   Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),
                           TSysParam(new_action),TSysParam(old_action),
-  {$ifdef cpumips}
-                          TSysParam(16{should be wordsinsigset})
-  {$else not cpumips}
-                          TSysParam(8)
-  {$endif not cpumips}
+                          TSysParam(KERNEL_SIGSET_SIZE)
                           );
 {$endif cpusparc}
 end;
@@ -710,19 +726,34 @@ function FPSigProcMask(how:cint;nset : psigset;oset : psigset):cint; [public, al
 
 begin
   FPsigprocmask:=do_syscall(syscall_nr_rt_sigprocmask,TSysParam(how),
-		                    TSysParam(nset),TSysParam(oset),
-{$ifdef CPUMIPS}
-							TSysParam(16)
-{$else not CPUMIPS}
-							TSysParam(8)
-{$endif not CPUMIPS}
-					);
+		                    TSysParam(nset),TSysParam(oset),TSysParam(KERNEL_SIGSET_SIZE));
 end;
 
 Function FpNanoSleep(req : ptimespec;rem : ptimespec):cint; [public, alias : 'FPC_SYSC_NANOSLEEP'];
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{ there is no nanosleep_time64, glibc uses clock_nanosleep_time64 with CLOCK_REALTIME too }
+var
+  kreq, krem : kernel_timespec;
+begin
+  if not assigned(req) then
+    begin
+      time64_seterrno(ESysEFAULT);
+      exit(-1);
+    end;
+  time64_ts_to_kts(req,kreq);
+  krem.tv_sec:=0;
+  krem.tv_nsec:=0;
+  FpNanoSleep:=Do_SysCall(syscall_nr_clock_nanosleep_time64,time64_clock_realtime,0,TSysParam(@kreq),TSysParam(@krem));
+  { the remaining time is only set if the sleep was interrupted, and it is
+    never larger than the requested time, so it always fits }
+  if (FpNanoSleep<>0) and assigned(rem) then
+    time64_kts_to_ts(krem,rem);
+end;
+{$else}
 begin
   FpNanoSleep:=Do_SysCall(syscall_nr_nanosleep,TSysParam(req),TSysParam(rem));
 end;
+{$endif}
 
 function fpgetcwd(path : PAnsiChar; siz:tsize):PAnsiChar;  [public, alias : 'FPC_SYSC_GETCWD'];
 
@@ -731,29 +762,96 @@ begin
 end;
 
 function fpgettimeofday(tp: ptimeval;tzp:ptimezone):cint; [public, alias: 'FPC_SYSC_GETTIMEOFDAY'];
-
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{ there is no gettimeofday_time64, so use clock_gettime64 like glibc does }
+var
+  kts : kernel_timespec;
+begin
+  fpgettimeofday:=0;
+  if assigned(tp) then
+    begin
+      fpgettimeofday:=do_syscall(syscall_nr_clock_gettime64,time64_clock_realtime,TSysParam(@kts));
+      if fpgettimeofday<>0 then
+        exit;
+      if not time64_kts_to_timeval(kts,tp) then
+        exit(-1);
+    end;
+  { the time zone does not depend on the size of time_t }
+  if assigned(tzp) then
+    fpgettimeofday:=do_syscall(syscall_nr_gettimeofday,TSysParam(nil),TSysParam(tzp));
+end;
+{$else}
 begin
  fpgettimeofday:=do_syscall(syscall_nr_gettimeofday,TSysParam(tp),TSysParam(tzp));
 end;
+{$endif}
 
 
 {$ifdef USE_PRLIMIT64}
-function FpPRlimit64(pid : pid_t; resource : cInt; nrlim, orlim : PRLimit) : cInt;
+type
+  { struct rlimit64 of the prlimit64 system call }
+  TRLimit64 = record
+    rlim_cur : QWord;
+    rlim_max : QWord;
+  end;
+  PRLimit64 = ^TRLimit64;
+
+const
+  RLIM64_INFINITY = High(QWord);
+
+// Get and set a resource limit of process pid with 64-bit values
+function FpPRlimit64(pid : pid_t; resource : cInt; nrlim, orlim : PRLimit64) : cInt;
 begin
   FpPRlimit64 := do_syscall(syscall_nr_prlimit64, TSysParam(pid),
     TSysParam(resource), TSysParam(nrlim), TSysParam(orlim));
 end;
+
+
+// Convert a prlimit64 value to rlim_t, values out of range become RLIM_INFINITY
+function RLim64ToRLim(aValue : QWord) : rlim_t;
+begin
+  if aValue>High(rlim_t) then
+    RLim64ToRLim:=High(rlim_t)
+  else
+    RLim64ToRLim:=aValue;
+end;
+
+
+// Convert an rlim_t value to prlimit64, RLIM_INFINITY becomes RLIM64_INFINITY
+function RLimToRLim64(aValue : rlim_t) : QWord;
+begin
+  if aValue=High(rlim_t) then
+    RLimToRLim64:=RLIM64_INFINITY
+  else
+    RLimToRLim64:=aValue;
+end;
 {$endif}
 
 function FpGetRLimit(resource : cInt; rlim : PRLimit) : cInt; [public, alias : 'FPC_SYSC_GETRLIMIT'];
+{$ifdef USE_PRLIMIT64}
+var
+  lLimit64 : TRLimit64;
+{$endif}
 begin
+{$ifdef USE_PRLIMIT64}
+  if rlim=nil then
+    begin
+      errno:=ESysEFAULT;
+      exit(-1);
+    end;
+  FpGetRLimit := FpPRlimit64(0, resource, nil, @lLimit64);
+  if FpGetRLimit=0 then
+    begin
+      rlim^.rlim_cur:=RLim64ToRLim(lLimit64.rlim_cur);
+      rlim^.rlim_max:=RLim64ToRLim(lLimit64.rlim_max);
+      exit;
+    end;
+  if errno<>ESysENOSYS then
+    exit;
+{$endif}
 {$ifndef NO_SYSCALL_GETRLIMIT}
-  {$ifndef USE_PRLIMIT64}
-    FpGetRLimit := do_syscall(syscall_nr_getrlimit,
-      TSysParam(resource), TSysParam(rlim));
-  {$else}
-    FpGetRLimit := FpPRlimit64(0, RLIMIT_STACK, PRLimit(0), rlim);
-  {$endif}
+  FpGetRLimit := do_syscall(syscall_nr_getrlimit,
+    TSysParam(resource), TSysParam(rlim));
 {$else}
   FpGetRLimit := do_syscall(syscall_nr_ugetrlimit,
     TSysParam(resource), TSysParam(rlim));
@@ -778,12 +876,24 @@ end;
 {$endif}
 
 function FpSetRLimit(Resource:cint;rlim:PRLimit):cint; [public, alias : 'FPC_SYSC_SETRLIMIT'];
+{$ifdef USE_PRLIMIT64}
+var
+  lLimit64 : TRLimit64;
+{$endif}
 begin
-{$ifndef USE_PRLIMIT64}
-  fpsetrlimit:=do_syscall(syscall_nr_setrlimit,TSysParam(Resource),TSysParam(rlim));
-{$else}
-  fpsetrlimit:=FpPRlimit64(0, RLIMIT_STACK, rlim, PRLimit(0));
+{$ifdef USE_PRLIMIT64}
+  if rlim=nil then
+    begin
+      errno:=ESysEFAULT;
+      exit(-1);
+    end;
+  lLimit64.rlim_cur:=RLimToRLim64(rlim^.rlim_cur);
+  lLimit64.rlim_max:=RLimToRLim64(rlim^.rlim_max);
+  fpsetrlimit:=FpPRlimit64(0, Resource, @lLimit64, nil);
+  if (fpsetrlimit=0) or (errno<>ESysENOSYS) then
+    exit;
 {$endif USE_PRLIMIT64}
+  fpsetrlimit:=do_syscall(syscall_nr_setrlimit,TSysParam(Resource),TSysParam(rlim));
 end;
 
 function FpSchedGetAffinity(pid : pid_t;cpusetsize : size_t;mask : pcpu_set_t) : cint;

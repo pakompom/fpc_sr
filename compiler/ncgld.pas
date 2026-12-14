@@ -867,6 +867,10 @@ implementation
        { try to reuse memory locations instead of copying }
        { copy to a memory location ... }
         else if (right.location.loc = LOC_REFERENCE) and
+           { ... of a value of the same size: two temps can have the same size
+             also for values of different sizes once locals are aligned, e.g.
+             an extended and a double under $codealign localmin=16 }
+           (left.resultdef.size = right.resultdef.size) and
            maybechangetemp(current_asmdata.CurrAsmList,left,right.location.reference) then
           begin
             { if it worked, we're done }
@@ -931,6 +935,17 @@ implementation
                               fpu if one can be handled by the fpu }
                             if not use_vectorfpu(left.resultdef) or
                                not use_vectorfpu(right.resultdef) then
+{$ifdef i386}
+                              { a double is copied as a comp, with fild and fistp: loading it
+                                as a double turns a signalling NaN into a quiet one, or raises
+                                an exception when invalid operations are unmasked, as they are
+                                by default, while any 64 bits load and store exactly as an
+                                integer }
+                              if is_double(left.resultdef) and is_double(right.resultdef) then
+                                cg.a_loadfpu_ref_ref(current_asmdata.CurrAsmList,OS_C64,OS_C64,
+                                  right.location.reference,left.location.reference)
+                              else
+{$endif i386}
                               hlcg.a_loadfpu_ref_ref(current_asmdata.CurrAsmList,
                                 right.resultdef,left.resultdef,
                                 right.location.reference,left.location.reference)

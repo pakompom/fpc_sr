@@ -316,9 +316,11 @@ interface
      TObjSection = class(TFPHashObject)
      private
        FData       : TDynamicArray;
+       FObjRelocations : TFPObjectList;
        FSecOptions : TObjSectionOptions;
        FCachedFullName : pshortstring;
        FSizeLimit : TObjSectionOfs;
+       function GetObjRelocations: TFPObjectList;
        procedure SetSecOptions(Aoptions:TObjSectionOptions);
        procedure SectionTooLargeError;
      protected
@@ -336,8 +338,6 @@ interface
        AssociativeSection : TObjSection;
        ComdatSelection : TObjSectionComdatSelection;
        DataAlignBytes : shortint;
-       { Relocations (=references) to other sections }
-       ObjRelocations : TFPObjectList;
        { executable linking }
        ExeSection  : TExeSection;
        USed        : Boolean;
@@ -376,7 +376,10 @@ interface
        function  FullName:string;
        { string representation for the linker map file }
        function  MemPosStr(AImageBase: qword): string;virtual;
+       function  RelocCount: longint; inline;
        property  Data:TDynamicArray read FData;
+       { Relocations (=references) to other sections }
+       property  ObjRelocations:TFPObjectList read GetObjRelocations;
        property  SecOptions:TObjSectionOptions read FSecOptions write SetSecOptions;
        property  SizeLimit:TObjSectionOfs read FSizeLimit write FSizeLimit;
      end;
@@ -670,6 +673,8 @@ interface
         FCExeSection      : TExeSectionClass;
         FCurrExeSec       : TExeSection;
         FExeSectionList   : TFPHashObjectList;
+        { sections taken out of FExeSectionList; see RemoveExeSection }
+        FRemovedExeSections : TFPObjectList;
         Fzeronr           : longint;
         Fvaluesnr         : longint;
         { Symbols }
@@ -709,6 +714,8 @@ interface
         function MemAlign(exesec: TExeSection): longword;
         function DataAlign(exesec: TExeSection): longword;
         procedure ReplaceExeSectionList(newlist: TFPList);
+        { takes ExeSectionList[i] out, leaving nil for the caller's Pack }
+        procedure RemoveExeSection(i: longint);
       public
         CurrDataPos  : aword;
         MaxMemPos    : qword;
@@ -782,7 +789,7 @@ interface
       TExeOutputClass=class of TExeOutput;
 
     const
-      SectionDataMaxGrow = 4096;
+      SectionDataMaxGrow = 65536;
 
     var
       exeoutput : TExeOutput;
@@ -1066,9 +1073,6 @@ implementation
           internalerror(2022010401); { alignment is not a power of two }
         secalign:=Aalign;
         secsymidx:=0;
-        { relocation }
-        ObjRelocations:=TFPObjectList.Create(true);
-        VTRefList:=TFPObjectList.Create(false);
       end;
 
 
@@ -1080,16 +1084,34 @@ implementation
             FData := nil;
           end;
         stringdispose(FCachedFullName);
-        ObjRelocations.Free;
-        ObjRelocations := nil;
+        FObjRelocations.Free;
+        FObjRelocations := nil;
         VTRefList.Free;
         VTRefList := nil;
         inherited destroy;
       end;
 
 
+    function TObjSection.GetObjRelocations: TFPObjectList;
+      begin
+        if not assigned(FObjRelocations) then
+          FObjRelocations:=TFPObjectList.Create(true);
+        result:=FObjRelocations;
+      end;
+
+
+    function TObjSection.RelocCount: longint;
+      begin
+        if assigned(FObjRelocations) then
+          result:=FObjRelocations.Count
+        else
+          result:=0;
+      end;
+
+
     function TObjSection.ToString: ansistring;
       begin
+        Result:='';
         System.WriteStr(Result,'(Name:',Name,';index',index,';SecSymIdx:',SecSymIdx,
           ';SecAlign:',SecAlign,';Size:',Size,';DataPos:',DataPos,';MemPos:',
           MemPos,';DataAlignBytes:',DataAlignBytes,';Used:',Used,')');
@@ -1261,11 +1283,23 @@ implementation
 
     function TObjSection.writestr(const s:string):TObjSectionOfs;
       var
-        b: byte;
+        l : TObjSectionOfs;
       begin
-        result:=Write(s[1],length(s));
-        b:=0;
-        Write(b,1);
+        result:=size;
+        if assigned(Data) then
+          begin
+            if Size<>Data.size then
+              internalerror(200602281);
+            l:=length(s)+1;
+{$ifndef cpu64bitaddr}
+            if (qword(size)+l)>SizeLimit then
+              SectionTooLargeError;
+{$endif}
+            Data.writestrz(s);
+            inc(Size,l);
+          end
+        else
+          internalerror(200602289);
       end;
 
 
@@ -1368,8 +1402,8 @@ implementation
             FData.free;
             FData:=nil;
           end;
-        ObjRelocations.free;
-        ObjRelocations:=nil;
+        FObjRelocations.free;
+        FObjRelocations:=nil;
         if assigned(FCachedFullName) then
           begin
             stringdispose(FCachedFullName);
@@ -1582,7 +1616,7 @@ implementation
             in a corrupt idata section.
             Same story with .pdata, it has 4-byte elements which should
             be packed without gaps. }
-          sec_idata2,sec_idata4,sec_idata5,sec_idata6,sec_idata7,sec_pdata:
+          sec_idata2,sec_idata6,sec_idata7,sec_pdata:
             result:=4;
           else
             result:=sizeof(pint);
@@ -2172,7 +2206,7 @@ implementation
         CheckIdx(VTableIdx);
         vtblentryoffset:=ExeSymbol.ObjSymbol.Offset+longword(VTableIdx)*sizeof(pint);
         { Find and disable relocation }
-        for i:=0 to ExeSymbol.ObjSymbol.ObjSection.ObjRelocations.Count-1 do
+        for i:=0 to ExeSymbol.ObjSymbol.ObjSection.RelocCount-1 do
           begin
             objreloc:=TObjRelocation(ExeSymbol.ObjSymbol.ObjSection.ObjRelocations[i]);
             if objreloc.dataoffset=vtblentryoffset then
@@ -2392,6 +2426,7 @@ implementation
         ComdatGroups:=TFPHashList.Create;
         { sections }
         FExeSectionList:=TFPHashObjectList.Create(true);
+        FRemovedExeSections:=TFPObjectList.Create(true);
         FImageBase:=0;
 {$ifdef cpu16bitaddr}
         SectionMemAlign:=$10;
@@ -2423,6 +2458,8 @@ implementation
         FCommonObjSymbols := nil;
         FExeVTableList.free;
         FExeVTableList := nil;
+        FRemovedExeSections.free;
+        FRemovedExeSections := nil;
         FExeSectionList.free;
         FExeSectionList := nil;
         ComdatGroups.free;
@@ -3625,7 +3662,7 @@ implementation
                       begin
                         { Find corresponding Relocation }
                         currstabreloc:=nil;
-                        while (currstabrelocidx<longword(currstabsec.ObjRelocations.Count)) do
+                        while (currstabrelocidx<longword(currstabsec.RelocCount)) do
                           begin
                             currstabreloc:=TObjRelocation(currstabsec.ObjRelocations[currstabrelocidx]);
                             if assigned(currstabreloc) and
@@ -3778,7 +3815,7 @@ implementation
           begin
             exesec:=TExeSection(ExeSectionList[i]);
             if exesec.Disabled then
-              ExeSectionList[i]:=nil;
+              RemoveExeSection(i);
           end;
         ExeSectionList.Pack;
       end;
@@ -3793,9 +3830,19 @@ implementation
           begin
             exesec:=TExeSection(ExeSectionList[i]);
             if (oso_debug in exesec.SecOptions) then
-              ExeSectionList[i]:=nil;
+              RemoveExeSection(i);
           end;
         ExeSectionList.Pack;
+      end;
+
+
+    procedure TExeOutput.RemoveExeSection(i: longint);
+      begin
+        { The objsections of a removed section, and the symbols defined in them,
+          still refer to it, and later passes still read it (the symbol writers
+          among them), so it is kept until the output is destroyed. }
+        FRemovedExeSections.Add(ExeSectionList[i]);
+        ExeSectionList.List[i]:=nil;
       end;
 
 
@@ -3910,15 +3957,16 @@ implementation
 {$endif}
                 internalerror(202102001);
               if assigned(exemap) then
-                exemap.Add('Keeping '+objsec.FullName+' '+ToStr(objsec.ObjRelocations.Count)+' references');
+                exemap.Add('Keeping '+objsec.FullName+' '+ToStr(objsec.RelocCount)+' references');
               ObjSectionWorkList.Delete(ObjSectionWorkList.Count-1);
 
               { Process Relocations }
-              for i:=0 to objsec.ObjRelocations.count-1 do
+              for i:=0 to objsec.RelocCount-1 do
                 DoReloc(TObjRelocation(objsec.ObjRelocations[i]));
 
               { Process Virtual Entry calls }
-              if cs_link_opt_vtable in current_settings.globalswitches then
+              if (cs_link_opt_vtable in current_settings.globalswitches) and
+                 assigned(objsec.VTRefList) then
                 begin
                   for i:=0 to objsec.VTRefList.count-1 do
                     begin
@@ -4036,7 +4084,7 @@ implementation
                 objsec:=TObjSection(exesec.ObjSectionlist[j]);
                 if not objsec.Used then
                   internalerror(200603301);
-                if (objsec.ObjRelocations.Count>0) and
+                if (objsec.RelocCount>0) and
                    not assigned(objsec.data) then
                   internalerror(2002051801);
                 DoRelocationFixup(objsec);

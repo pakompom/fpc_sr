@@ -72,6 +72,10 @@ begin
     T.Dependencies.AddUnit('sslsockets');
     T.ResourceStrings := True;
 
+    T:=P.Targets.AddUnit('networkframeworksslsockets.pp',[darwin]);
+    T.Dependencies.AddUnit('sslsockets');
+    T.ResourceStrings := True;
+
     // HTTP Client
     T:=P.Targets.AddUnit('fpsock.pp',[linux,freebsd,netbsd,openbsd,dragonfly]);
       with T.Dependencies do
@@ -80,11 +84,10 @@ begin
         end;
     T.ResourceStrings := True;
 
-    T:=P.Targets.AddUnit('cnetdb.pp',[linux,freebsd,solaris,android,openbsd,dragonfly]);
+    T:=P.Targets.AddUnit('cnetdb.pp',[linux,freebsd,solaris,android,openbsd,dragonfly,darwin,ios,iphonesim]);
 
     P.ExamplePath.Add('examples');
     P.Targets.AddExampleProgram('examples/ip6test.pp');
-    P.Targets.AddExampleProgram('examples/svrclass.pp');
     P.Targets.AddExampleProgram('examples/testdns.pp');
     P.Targets.AddExampleProgram('examples/testnet.pp');
     P.Targets.AddExampleProgram('examples/testhosts.pp');

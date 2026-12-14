@@ -2518,11 +2518,11 @@ unit cgx86;
 
          If not_zero: just a lone bsx suffices. }
 
-       if (not not_zero) and (CPUX86_HINT_BSX_DEST_UNCHANGED_ON_ZF_1 in cpu_optimization_hints[current_settings.optimizecputype]) then
-         begin
-           list.concat(taicpu.op_const_reg(A_MOV,opsize,$ff,tmpreg));
+       if not not_zero then
+         if CPUX86_HINT_BSX_DEST_UNCHANGED_ON_ZF_1 in cpu_optimization_hints[current_settings.optimizecputype] then
+           list.concat(taicpu.op_const_reg(A_MOV,opsize,$ff,tmpreg))
+         else
            a_reg_alloc(list,NR_DEFAULTFLAGS);
-         end;
 
        if not reverse then
          list.concat(taicpu.op_reg_reg(A_BSF,opsize,src,tmpreg))
@@ -2665,13 +2665,13 @@ unit cgx86;
          hl:=nil;
          f2:=f;
          case f of
-           F_FNE:
+           F_FNE,F_FNB,F_FNBE:
              begin
                ai:=Taicpu.op_sym(A_Jcc,S_NO,l);
                ai.SetCondition(C_P);
                ai.is_jmp:=true;
                list.concat(ai);
-               f2:=F_NE;
+               f2:=FPUFlags2Flags[f];
              end;
            F_FE,F_FA,F_FAE,F_FB,F_FBE:
              begin
@@ -2707,11 +2707,12 @@ unit cgx86;
         op:=A_AND;
         f2:=f;
         case f of
-          F_FE,F_FNE,F_FB,F_FBE:
+          F_FE,F_FNE,F_FB,F_FBE,F_FNB,F_FNBE:
             begin
               hreg2:=getintregister(list,OS_8);
               ai:=Taicpu.op_reg(A_SETcc,S_B,hreg2);
-              if (f=F_FNE) then       { F_FNE means "PF or (not ZF)" }
+              { F_FNE means "PF or (not ZF)", F_FNB and F_FNBE likewise }
+              if f in [F_FNE,F_FNB,F_FNBE] then
                 begin
                   ai.setcondition(C_P);
                   op:=A_OR;
@@ -2745,7 +2746,7 @@ unit cgx86;
       begin
         f2:=f;
         case f of
-          F_FE,F_FNE,F_FB,F_FBE:
+          F_FE,F_FNE,F_FB,F_FBE,F_FNB,F_FNBE:
             begin
               inherited g_flags2ref(list,size,f,ref);
               exit;
@@ -3369,39 +3370,50 @@ unit cgx86;
 {$endif i386}
 {$ifdef x86_64}
 {$ifndef NOTARGETWIN}
-           { windows guards only a few pages for stack growing,
-             so we have to access every page first              }
+           { Windows commits the stack one guard page at a time, so a large
+             frame touches each page from the top down first. The pages are
+             touched below rsp, which moves only after all of them: the
+             unwind information describes the allocation only once it is
+             made, so rsp must not have moved when a touch raises a stack
+             overflow }
            if (target_info.system=system_x86_64_win64) and
               (localsize>=winstackpagesize) then
              begin
                if localsize div winstackpagesize<=5 then
                  begin
-                    decrease_sp(localsize);
                     for i:=1 to localsize div winstackpagesize do
                       begin
-                         reference_reset_base(href,NR_RSP,localsize-i*winstackpagesize+4,ctempposinvalid,4,[]);
+                         reference_reset_base(href,NR_RSP,4-i*winstackpagesize,ctempposinvalid,4,[]);
                          list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                       end;
-                    reference_reset_base(href,NR_RSP,0,ctempposinvalid,4,[]);
-                    list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                  end
                else
                  begin
                     current_asmdata.getjumplabel(again);
                     getcpuregister(list,NR_R10);
+                    getcpuregister(list,NR_R11);
+                    list.concat(Taicpu.op_reg_reg(A_MOV,S_Q,NR_RSP,NR_R11));
                     list.concat(Taicpu.op_const_reg(A_MOV,S_Q,localsize div winstackpagesize,NR_R10));
                     a_label(list,again);
-                    decrease_sp(winstackpagesize);
-                    reference_reset_base(href,NR_RSP,0,ctempposinvalid,4,[]);
+                    list.concat(Taicpu.op_const_reg(A_SUB,S_Q,winstackpagesize,NR_R11));
+                    reference_reset_base(href,NR_R11,0,ctempposinvalid,4,[]);
                     list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                     if UseIncDec then
                       list.concat(Taicpu.op_reg(A_DEC,S_Q,NR_R10))
                     else
                       list.concat(Taicpu.op_const_reg(A_SUB,S_Q,1,NR_R10));
                     a_jmp_cond(list,OC_NE,again);
-                    decrease_sp(localsize mod winstackpagesize);
+                    ungetcpuregister(list,NR_R11);
                     ungetcpuregister(list,NR_R10);
-                 end
+                 end;
+               { the bottom of the allocation, when it is not a whole number
+                 of pages below rsp }
+               if (localsize mod winstackpagesize)<>0 then
+                 begin
+                   reference_reset_base(href,NR_RSP,-localsize,ctempposinvalid,4,[]);
+                   list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
+                 end;
+               decrease_sp(localsize);
              end
            else
 {$endif NOTARGETWIN}

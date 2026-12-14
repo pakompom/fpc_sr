@@ -78,7 +78,14 @@ var
 {$endif CPULLVM}
   WasmGrowMemoryCallback : TWasmGrowMemoryCallBack;
   WasmOnException : TWasmExceptionCallBack;
-  
+
+{$ifdef FPC_HAS_FEATURE_THREADING}
+threadvar
+{$else FPC_HAS_FEATURE_THREADING}
+var
+{$endif FPC_HAS_FEATURE_THREADING}
+  __fpc_wasi_LastOSError: longint;
+
 {$ifndef CPULLVM}
 function __fpc_get_wasm_suspender: WasmExternRef;
 procedure __fpc_set_wasm_suspender(v: WasmExternRef);
@@ -108,6 +115,13 @@ var
 
 {$I wasitypes.inc}
 {$I wasiprocs.inc}
+
+function MaybeUpdateLastOSError(ErrorCode: longint): longint;
+begin
+  if ErrorCode<>__WASI_ERRNO_SUCCESS then
+    __fpc_wasi_LastOSError:=ErrorCode;
+  Result:=ErrorCode;
+end;
 
 function IntToStr(I : Longint) : ShortString;
 

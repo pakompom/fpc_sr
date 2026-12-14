@@ -47,12 +47,17 @@ uses
   tests.rtti.intercept,
 {$endif}
   tests.rtti,
+  tests.rtti.pools,
   tests.rtti.util,
   tests.rtti.value,
   tests.rtti.types,
   tests.rtti.attrtypes,
   tests.rtti.impltypes,
   tests.rtti.invoketypes,
+  tests.rtti.&inherited,
+  tests.rtti.declorder,
+  tests.rtti.parent,
+  tests.rtti.weak,
   utmathvectorbase,
   utcmatrix,
   utcpoint,
@@ -61,7 +66,10 @@ uses
 {$IFDEF HAS_MONITOR}
   utcfpmonitor, tests.rtti.attrtypes2,
 {$ENDIF}
-   utcStrUtils
+   utcStrUtils,
+  utcVariants,
+  utcfpmasks,
+  utcDateUtils
   ;
 
 

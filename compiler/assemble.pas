@@ -684,7 +684,7 @@ Implementation
     procedure TExternalAssemblerOutputFile.AsmClose;
       var
         f : file;
-        FileAge : longint;
+        FileAge : int64;
       begin
         AsmFlush;
 {$ifdef hasunix}

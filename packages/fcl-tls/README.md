@@ -1,0 +1,134 @@
+# fcl-tls
+
+`fcl-tls` is a TLS 1.3 server, and the engine of a TLS 1.3 client, written in Object Pascal.
+A program that uses it serves HTTPS without OpenSSL, GnuTLS, Schannel or any other TLS library:
+all cryptography comes from the `hash` and `fcl-hash` packages.
+
+## Using it with fphttpserver
+
+Put `FpTls.Sockets` in the uses clause, the same way you would put `opensslsockets` there.
+The unit registers its socket handler as the default SSL handler; `fphttpserver` and the other
+fcl-web servers need no other change.
+
+```pascal
+uses
+  {$IFDEF UNIX} cthreads, {$ENDIF}
+  FpTls.Sockets, fphttpserver;
+
+...
+  Server.UseSSL:=True;
+  Server.CertificateData.Certificate.FileName:='cert.pem';
+  Server.CertificateData.PrivateKey.FileName:='key.pem';
+  Server.Active:=True;
+```
+
+Do not put `opensslsockets` or `gnutlssockets` in the same program: the last unit initialized
+becomes the default handler.
+
+Examples:
+
+- `packages/fcl-web/examples/httpserver/nativehttpsserver.pas`: a minimal HTTPS server.
+- `packages/fcl-web/examples/simpleserver/simpleserver.pas`: compile with `-dUSENATIVETLS`.
+- `examples/tlsserver.pp`: the TLS engine without fcl-web, with `SSLKEYLOGFILE` support.
+
+### Certificates
+
+`CertificateData.Certificate` and `CertificateData.PrivateKey` accept:
+
+- a PEM or DER file (`FileName`), or a PEM or DER value (`Value`);
+- a chain: several `CERTIFICATE` blocks in one PEM file, server certificate first;
+- private keys as PKCS#8, PKCS#1 (RSA) or SEC1 (EC); an encrypted key is decrypted with
+  `CertificateData.KeyPassword`: PKCS#8 PBES2 (PBKDF2 with HMAC-SHA1/256/384/512, AES-128/192/256-CBC,
+  as written by OpenSSL 1.1 and later) or a PEM key with a `DEK-Info: AES-*-CBC` header.
+  When `PrivateKey` is empty, the key is read from the certificate data.
+
+Supported keys are EC P-256 (`ecdsa_secp256r1_sha256`), EC P-384 (`ecdsa_secp384r1_sha384`) and RSA
+(`rsa_pss_rsae_sha256/384/512`).
+The key is checked against the first certificate when the handler loads it.
+
+Without certificate data, the handler generates a self-signed EC P-256 certificate for
+`CertificateData.HostName` (`localhost` adds `127.0.0.1` and `::1` to the subject alternative names).
+Clients have to be told to accept it, for example `curl -k`.
+
+`CertificateData.ALPNProtocols` is the server preference list for ALPN (for example `h2,http/1.1`);
+`GetSelectedALPNProtocol` returns the result.
+
+## Client engine
+
+`TTLSClientConnection` (`FpTls.Client`) is the client side of the engine. `Start` queues the
+ClientHello; like the server it takes received bytes with `Feed` and gives bytes to send with
+`ReadOutput`. It offers the same suites and groups as the server, an x25519 key share
+(HelloRetryRequest for the others), ALPN and SNI, and answers a certificate request with an empty
+Certificate message. The CertificateVerify signature is checked against the server certificate;
+whether the chain is trusted is decided by `TTLSClientConfig.Verifier`, a
+`TTLSCertificateVerifier` descendant.
+
+`TTLSX509Verifier` (`FpTls.X509Verify`) is that verifier for the usual case: it builds a path from
+the server certificate through the certificates the server sent to a certificate of its
+`TrustStore`, checks validity periods, basicConstraints, path length, keyUsage, extKeyUsage, name
+constraints (DNS names and IP addresses) and unknown critical extensions, and matches the host name
+against the subjectAltName DNS names (with a left-most wildcard label) and IP addresses.
+
+```pascal
+  Verifier:=TTLSX509Verifier.Create;
+  Verifier.TrustStore.AddCertificatesFromFile('/etc/ssl/certs/ca-certificates.crt');
+  Config:=TTLSClientConfig.Create;
+  Config.Verifier:=Verifier;
+  Conn:=TTLSClientConnection.Create(Config,'www.example.org');
+```
+
+The socket handler does not use the client yet: see `tls.md` in the FPC source root.
+`examples/tlsclient.pp` sends an HTTPS GET; with `--cafile` it verifies the certificate.
+
+## What is supported
+
+| Item | Support |
+|---|---|
+| Protocol | TLS 1.3 (RFC 8446), server side |
+| Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
+| Key exchange | x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
+| Signatures | `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256/384/512` |
+| Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`) |
+
+All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s_client` and
+`gnutls-cli` connect.
+
+## Limitations
+
+- No TLS 1.2 or older: clients that only speak TLS 1.2 fail (old Windows Schannel clients such as
+  PowerShell 5, Java 8 before 8u261, Android before 10).
+- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. No default trust store:
+  the program loads the trusted certificates.
+- No revocation checking (CRL, OCSP); name constraints other than DNS names and IP addresses are not
+  applied; certificates signed with SHA-1, Ed25519 or P-521 keys are not accepted.
+- No client certificates (`VerifyPeerCert`), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
+- No session resumption, session tickets or 0-RTT.
+- No P-521 key exchange; no post-quantum hybrid groups (clients fall
+  back to x25519).
+- The random source is the OS (getrandom, BCryptGenRandom, arc4random). Without one, handshakes fail.
+
+## Units
+
+| Unit | Content |
+|---|---|
+| `FpTls.Sockets` | `TTLSSocketHandler`, the `TSSLSocketHandler` for `ssockets` |
+| `FpTls.Server` | `TTLSServerConnection`: the server handshake, no sockets |
+| `FpTls.Client` | `TTLSClientConnection`: the client handshake, no sockets; `TTLSCertificateVerifier` |
+| `FpTls.Connection` | `TTLSConnection`: records, alerts, KeyUpdate and application data of both sides |
+| `FpTls.KeyExchange` | x25519, secp256r1 and secp384r1 key shares |
+| `FpTls.Signatures` | certificate public keys and signature verification |
+| `FpTls.X509Verify` | `TTLSCertificate`, `TTLSTrustStore`, `TTLSX509Verifier`: certificate parsing and path validation |
+| `FpTls.Credentials` | `TTLSKeyCredentials`: certificate chain and private key |
+| `FpTls.X509` | `TTLSX509Certificate`: self-signed certificate generator |
+| `FpTls.RecordLayer` | record protection and sequence numbers |
+| `FpTls.Der` | small DER reader and writer |
+| `FpTls.Buffers`, `FpTls.Consts`, `FpTls.Types` | message buffers, wire constants, shared types and `ETLSError` |
+
+`TTLSServerConnection` and `TTLSClientConnection` take bytes from the peer with `Feed` and give
+bytes to send with `ReadOutput`, so they can be used on any transport.
+
+## Tests
+
+The unit tests are in `tests/testtls.pp`: the RFC 8448 handshake traces, record layer, server and
+client handshakes, signatures, certificate path validation, credentials, socket handler and a short fuzz run. `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs
+the fuzz loop for longer.

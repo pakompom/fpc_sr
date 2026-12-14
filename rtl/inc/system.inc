@@ -630,6 +630,10 @@ type
 {$i rtti.inc}
 {$endif FPC_HAS_FEATURE_RTTI}
 
+{$if defined(FPC_HAS_FEATURE_CLASSES) and defined(FPC_HAS_FEATURE_MONITOR)}
+{$i weakref.inc}
+{$endif}
+
 {$if defined(FPC_HAS_FEATURE_RANDOM)}
 {$ifndef FPC_USE_SIMPLE_RANDOM}
 
@@ -952,8 +956,11 @@ End;
 {$ifndef FPC_SYSTEM_HAS_STACKTOP}
 function StackTop: pointer;
 begin
+  { No upper stack bound in a library }
+  if IsLibrary then
+    result:=pointer(ptruint(high(ptruint)))
   { Avoid wrap to zero on 32-bit }
-  if ptruint(StackBottom) > high(ptruint) - StackLength then
+  else if ptruint(StackBottom) > high(ptruint) - StackLength then
     result:=pointer(ptruint(high(ptruint)))
   else
     result:=StackBottom + StackLength;
@@ -1385,6 +1392,18 @@ procedure internal_do_exit; external name 'FPC_DO_EXIT';
 
 Procedure fpc_lib_exit;[Public,Alias:'FPC_LIB_EXIT'];
 begin
+{$if defined(darwin) and defined(cpuaarch64) and defined(FPC_HAS_INDIRECT_ENTRY_INFORMATION)}
+  { a library on Darwin/AArch64 calls this from its __cxa_atexit registration
+    (rtl/darwin/sysinit.pas), and also from its __mod_term_func entry where
+    the dynamic linker runs it, or from the registration an LLVM code
+    generator makes of that entry, in any order, also after a halt in the
+    library. It returns at once while the unit table is not set up or its
+    cursor is 0, as after a completed pass, or when the finalizer of the
+    table's first slot (the last one run) did not return }
+  if not assigned(EntryInformation.InitFinalTable) or
+     (PInitFinalTable(EntryInformation.InitFinalTable)^.InitCount=0) then
+    exit;
+{$endif}
   InternalExit;
 end;
 
@@ -1404,9 +1423,34 @@ end;
 
 
 {$ifndef FPC_SYSTEM_HAS_BACKTRACESTR}
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+// Returns '  symbol+$offset  (module+$offset)' for Addr from the dynamic library manager, or an empty string
+function BackTraceSymbolStr(Addr: CodePointer): ShortString;
+var
+  lInfo: TSymbolAddressInfo;
+  i: SizeInt;
+begin
+  BackTraceSymbolStr:='';
+  if not GetSymbolByAddress(Addr,lInfo) then
+    exit;
+  if lInfo.SymbolName<>'' then
+    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+HexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr),0);
+  i:=Length(lInfo.ModuleName);
+  while (i>0) and not (lInfo.ModuleName[i] in ['/','\']) do
+    dec(i);
+  if Length(lInfo.ModuleName)>i then
+    BackTraceSymbolStr:=BackTraceSymbolStr+'  ('+Copy(lInfo.ModuleName,i+1,Length(lInfo.ModuleName))+
+      '+$'+HexStr(lInfo.ModuleOffset,0)+')';
+end;
+{$endif FPC_HAS_FEATURE_DYNLIBS}
+
+
 function SysBackTraceStr (Addr: CodePointer): ShortString;
 begin
   SysBackTraceStr:='  $'+hexstr(addr);
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+  SysBackTraceStr:=SysBackTraceStr+BackTraceSymbolStr(Addr);
+{$endif FPC_HAS_FEATURE_DYNLIBS}
 end;
 {$endif FPC_SYSTEM_HAS_BACKTRACESTR}
 
@@ -1600,9 +1644,15 @@ Type
     Next     : PExitProcInfo;
     SaveExit : CodePointer;
     Proc     : TProcedure;
+    Pooled   : Boolean;
+    InUse    : Boolean;
   End;
 const
   ExitProcList: PExitProcInfo = nil;
+  ExitProcPoolSize = 8;
+var
+  { records used by AddExitProc before it allocates on the heap }
+  ExitProcPool: array[0..ExitProcPoolSize-1] of TExitProcInfo;
 
 Procedure DoExitProc;
 var
@@ -1613,7 +1663,10 @@ Begin
   ExitProcList:=P^.Next;
   ExitProc:=P^.SaveExit;
   Proc:=P^.Proc;
-  DisPose(P);
+  if P^.Pooled then
+    P^.InUse:=False
+  else
+    DisPose(P);
   Proc();
 End;
 
@@ -1621,8 +1674,23 @@ End;
 Procedure AddExitProc(Proc: TProcedure);
 var
   P : PExitProcInfo;
+  I : Longint;
 Begin
-  New(P);
+  P:=nil;
+  for I:=Low(ExitProcPool) to High(ExitProcPool) do
+    if not ExitProcPool[I].InUse then
+      begin
+      P:=@ExitProcPool[I];
+      break;
+      end;
+  if Assigned(P) then
+    P^.Pooled:=True
+  else
+    begin
+    New(P);
+    P^.Pooled:=False;
+    end;
+  P^.InUse:=True;
   P^.Next:=ExitProcList;
   P^.SaveExit:=ExitProc;
   P^.Proc:=Proc;

@@ -20,7 +20,7 @@ unit pipesipc;
 interface
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.SysUtils, System.Classes, System.Simpleipc, UnixApi.Base;
+uses System.SysUtils, System.Classes, System.SimpleIpc, UnixApi.Base;
 {$ELSE FPC_DOTTEDUNITS}
 uses sysutils, classes, simpleipc, baseunix;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -38,6 +38,7 @@ uses baseunix;
 ResourceString
   SErrFailedToCreatePipe = 'Failed to create named pipe: %s';
   SErrFailedToRemovePipe = 'Failed to remove named pipe: %s';
+  SErrPipeOutsideTempDir = 'Server ID "%s" does not resolve to a file below %s';
 
 { ---------------------------------------------------------------------
     TPipeClientComm
@@ -62,14 +63,30 @@ Type
 implementation
 {$endif}
 
+// Return the expanded FIFO path for aName, raising EIPCError unless it lies below the temp directory.
+function PipeFileName(const aName: String; aGlobal: Boolean): String;
+
+var
+  lDir: String;
+
+begin
+  lDir:=IncludeTrailingPathDelimiter(ExpandFileName(GetTempDir(aGlobal)));
+  if (aName<>'') and (aName[1]='/') then
+    Result:=ExpandFileName(aName)
+  else
+    Result:=ExpandFileName(lDir+aName);
+  if (Length(Result)<=Length(lDir)) or (Copy(Result,1,Length(lDir))<>lDir) then
+    Raise EIPCError.CreateFmt(SErrPipeOutsideTempDir,[aName,lDir]);
+end;
+
+
 constructor TPipeClientComm.Create(aOwner: TSimpleIPCClient);
 begin
   inherited Create(aOwner);
   FFileName:=Owner.ServerID;
   If (Owner.ServerInstance<>'') then
     FFileName:=FFileName+'-'+Owner.ServerInstance;
-  if FFileName[1]<>'/' then
-    FFileName:=GetTempDir(aOwner.SystemGlobal)+FFileName;
+  FFileName:=PipeFileName(FFileName,aOwner.SystemGlobal);
 end;
 
 
@@ -157,8 +174,7 @@ begin
   FFileName:=Owner.ServerID;
   If not Owner.Global then
     FFileName:=FFileName+'-'+IntToStr(fpGetPID);
-  if FFileName[1]<>'/' then
-    FFileName:=GetTempDir(Owner.SystemGlobal)+FFileName;
+  FFileName:=PipeFileName(FFileName,Owner.SystemGlobal);
 end;
 
 

@@ -227,7 +227,7 @@ unit i_bsd;
             res          : res_elf;
             dbg          : dbg_dwarf2;
             script       : script_unix;
-{$if defined(FreeBSD) and (defined(powerpc64le) or (defined(POWERPC64) and defined(FPC_LITTLE_ENDIAN)))}
+{$if defined(FreeBSD) and (defined(powerpc64le) or (defined(CPUPOWERPC64) and defined(FPC_LITTLE_ENDIAN)))}
             { on a FreeBSD little endian powerpc64 platform -> use little endian as default }
 	    endian       : endian_little;
 {$else}
@@ -682,7 +682,7 @@ unit i_bsd;
             shortname    : 'NetBSD';
             flags        : [tf_under_development,tf_files_case_sensitive,tf_smartlink_library,tf_has_winlike_resources,tf_supports_hidden_symbols];
             cpu          : cpu_powerpc;
-            unit_env     : '';
+            unit_env     : 'BSDUNITS';
             extradefines : 'UNIX;BSD;HASUNIX';
             exeext       : '';
             defext       : '.def';
@@ -819,7 +819,7 @@ unit i_bsd;
             flags        : [tf_under_development,tf_requires_proper_alignment,tf_files_case_sensitive,tf_smartlink_sections,tf_has_winlike_resources,
                             tf_supports_hidden_symbols];
             cpu          : cpu_arm;
-            unit_env     : '';
+            unit_env     : 'BSDUNITS';
             extradefines : 'UNIX;BSD;HASUNIX';
             exeext       : '';
             defext       : '.def';

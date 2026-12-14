@@ -37,6 +37,10 @@ interface
 {$linklib clang_rt.builtins-x86_64}
 {$endif}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 {$if defined(FPC_USE_WIN64_SEH) or defined(CPUAARCH64)}
 {$define SYSTEM_USE_WIN_SEH}
 {$endif}
@@ -44,6 +48,7 @@ interface
 {$ifdef SYSTEM_USE_WIN_SEH}
   {$define FPC_SYSTEM_HAS_RAISEEXCEPTION}
   {$define FPC_SYSTEM_HAS_RERAISE}
+  {$define FPC_SYSTEM_HAS_DONEEXCEPTION}
   {$define FPC_SYSTEM_HAS_CAPTUREBACKTRACE}
 {$endif SYSTEM_USE_WIN_SEH}
 

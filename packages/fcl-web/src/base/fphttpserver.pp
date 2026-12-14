@@ -38,10 +38,13 @@ Const
   DefaultMaxLiveConnectionCount = 128;
   DefaultKeepConnectionIdleTimeout = 50; // Ms
   DefaultRequestReadTimeout = 30000; // Ms. Per-read timeout while reading a request. 0 disables.
+  DefaultRequestHeaderTimeout = 30000; // Ms. Time from the first byte of a request to the end of its headers. 0 disables.
+  DefaultRequestBodyMinRate = 0; // Bytes per second a request body must arrive at. 0 disables.
   DefaultPolledAcceptIdleTimeout = 100; // Ms. Poll interval used for tmPolled when no AcceptIdleTimeout is set.
 
 Type
   TFPHTTPConnection = Class;
+  TFPHTTPRequestContentStream = Class;
   TFPHTTPConnectionThread = Class;
   TFPCustomHttpServer = Class;
   TRequestErrorHandler = Procedure (Sender : TObject; E : Exception) of object;
@@ -53,8 +56,13 @@ Type
   TFPHTTPConnectionRequest = Class(TRequest)
   private
     FConnection: TFPHTTPConnection;
+    FContentStream: TFPHTTPRequestContentStream;
   protected
     Procedure InitRequestVars; override;
+  public
+    Destructor Destroy; override;
+    // Read-only stream over the request body when OnRequestContentStream asked for one; Nil otherwise.
+    Property ContentStream : TFPHTTPRequestContentStream Read FContentStream;
   published
     Property Connection : TFPHTTPConnection Read FConnection;
   end;
@@ -83,7 +91,7 @@ Type
     procedure ParseStartLine(Request: TFPHTTPConnectionRequest;
       AStartLine: String);
   private
-    FBusy: Boolean;
+    FBusy: LongInt;
     FConnectionID: String;
     FEmptyDetected: Boolean;
     FLastRequestTime: QWord;
@@ -96,6 +104,12 @@ Type
     FBuffer : Ansistring;
     FKeepAlive : Boolean;
     FRequestDataReceived : Boolean; // True once a byte of the current request has been read.
+    FResponseStarted : Boolean; // True once response headers of the current request were written.
+    FRequestDeadline : QWord; // Tick count by which the current part of the request must be read; 0: none.
+    // The time a single read may wait: RequestReadTimeout, at most the time left until FRequestDeadline; 0: no limit
+    function ReadWaitTime: Integer;
+    // Raises the time-out for a read that got no data within ReadWaitTime
+    procedure RaiseReadTimeout;
     function GetKeepConnections: Boolean;
     function GetKeepConnectionTimeout: Integer;
     function GetKeepConnectionIdleTimeout: Integer;
@@ -107,16 +121,36 @@ Type
     Procedure AllocateConnectionID;
     // Read the request content
     procedure ReadRequestContent(ARequest: TFPHTTPConnectionRequest); virtual;
+    // Read exactly aCount body bytes into aBytes at aOffset; aStart is the tick count the body started at
+    procedure ReadBodyBytes(var aBytes: TBytes; aOffset, aCount: SizeInt; aStart: QWord);
+    // Read 1 to aCount body bytes into aBuffer, waiting for data under the read time-outs and the minimum body rate.
+    //   aStart is the tick count the body started at, aDone the number of body bytes read before.
+    //   Raises a 400 EHTTPServer when the peer closes the connection first.
+    function ReadBodyData(var aBuffer; aCount: SizeInt; aStart: QWord; aDone: Int64): SizeInt;
+    // Decode a chunked request body, discard trailer fields, and set Content-Length to the decoded size
+    procedure ReadChunkedContent(ARequest: TFPHTTPConnectionRequest); virtual;
+    // Check that the request body length is unambiguous.
+    //   Transfer-Encoding: only "chunked" on HTTP/1.1 without Content-Length is accepted;
+    //   other codings before chunked raise 501, any other combination raises 400.
+    procedure CheckRequestFraming(ARequest: TFPHTTPConnectionRequest); virtual;
     // Allow descendents to handle unknown headers
     procedure UnknownHeader({%H-}ARequest: TFPHTTPConnectionRequest; const {%H-}AHeader: String); virtual;
     // Handle request error, calls OnRequestError
     procedure HandleRequestError(E : Exception); virtual;
+    // Send a minimal response with the status of an EHTTP request error (4xx/5xx), then close the write side.
+    //   Nothing is sent when response headers were already written or the connection was upgraded.
+    procedure SendErrorResponse(E : Exception); virtual;
     // Handle unexpected error, calls OnUnexpectedError
     procedure HandleUnexpectedError(E : Exception); virtual;
     // Setup socket
     Procedure SetupSocket; virtual;
     // Mark connection as busy with request
     Procedure SetBusy;
+    // Marks the connection busy; False when it already was
+    Function TryClaim : Boolean;
+    // Marks the connection as no longer busy
+    Procedure ReleaseClaim;
+    function GetBusy: Boolean;
     // Actually handle request
     procedure DoHandleRequest; virtual;
     // Called when KeepConnection is idle.
@@ -125,10 +159,12 @@ Type
     Function ReadRequestHeaders : TFPHTTPConnectionRequest;
     // Check if we have keep-alive and no errors occurred
     Function AllowNewRequest : Boolean;
+    // True when a request is waiting: bytes read past the last request (pipelining), or data on the socket within aTimeout ms
+    Function DataPending(aTimeout : Integer) : Boolean;
     // Check if there is a new request pending, i.e. there is data.
     Function RequestPending : Boolean;
     // True if we're handling a request. Needed to be able to schedule properly.
-    Property Busy : Boolean Read FBusy;
+    Property Busy : Boolean Read GetBusy;
     // If empty detected, we should not proceed
     Property EmptyDetected : Boolean Read FEmptyDetected;
     // The server supports HTTP 1.1 connection: keep-alive
@@ -170,6 +206,38 @@ Type
     Function NegotiatedProtocol : String;
   end;
 
+  { TFPHTTPRequestContentStream }
+
+  // Read-only stream over the body of a request on its connection, with Content-Length or chunked framing.
+  //   The request's read time-outs and RequestBodyMinRate apply; MaxBodySize does not.
+  TFPHTTPRequestContentStream = Class(TStream)
+  private
+    FConnection: TFPHTTPConnection;
+    FChunked: Boolean;
+    FChunkEndPending: Boolean;
+    FRemaining: Int64;
+    FPosition: Int64;
+    FLength: Int64;
+    FEOF: Boolean;
+    FStart: QWord;
+    procedure NextChunk;
+    procedure Finish;
+  protected
+    function GetSize: Int64; override;
+  public
+    Constructor Create(aConnection: TFPHTTPConnection; aRequest: TFPHTTPConnectionRequest);
+    // Read at most Count body bytes; 0 once the whole body was read.
+    function Read(var Buffer; Count: Longint): Longint; override;
+    // Raises EStreamError: the stream is read-only.
+    function Write(const Buffer; Count: Longint): Longint; override;
+    // Returns the position; any other seek raises EStreamError.
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    // Read and drop the rest of the body.
+    procedure Discard;
+    // True once the whole body was read.
+    property EOF: Boolean read FEOF;
+  end;
+
   { TFPHTTPConnectionThread }
   TFPHTTPConnectionThread = Class(TThread)
   private
@@ -185,6 +253,8 @@ Type
   THTTPServerRequestHandler = Procedure (Sender: TObject;
       Var ARequest: TFPHTTPConnectionRequest;
       Var AResponse : TFPHTTPConnectionResponse) of object;
+  // Set aStreamed to have the body of aRequest read through aRequest.ContentStream instead of into memory.
+  TRequestContentStreamEvent = Procedure (Sender: TObject; aRequest: TFPHTTPConnectionRequest; var aStreamed: Boolean) of object;
 
   { TFPCustomHttpServer }
   { Connection handling model. 
@@ -212,6 +282,8 @@ Type
     Constructor Create(aServer : TFPCustomHttpServer); virtual;
     Destructor Destroy; override;
     Procedure CloseSockets; virtual; abstract;
+    // Frees the connections that no thread handles any more, called by the server's destructor after CloseSockets
+    Procedure DropIdleConnections; virtual;
     Procedure CheckRequests; virtual; abstract;
     Function WaitForRequests(MaxAttempts : Integer = 10) : Boolean; virtual;
     Function GetActiveConnectionCount : Integer; virtual; abstract;
@@ -234,6 +306,10 @@ Type
     Procedure CloseConnectionSocket(aConnection :TFPHTTPConnection; var {%H-}aContinue : boolean);
     Procedure Foreach(aIterator : TConnectionIterator);
     Procedure RemoveConnection(aConnection :TFPHTTPConnection); override;
+    // Waits up to aTimeoutMS until the server's accept loop has ended
+    Procedure WaitForAcceptLoop(aTimeoutMS : Integer);
+    // Removes and frees the connections that are not busy
+    Procedure FreeIdleConnections;
   Public
     Constructor Create(aServer : TFPCustomHTTPServer); override;
     Destructor Destroy; override;
@@ -284,6 +360,8 @@ Type
   Public
     procedure CheckRequests; override;
     Procedure HandleConnection(aConnection : TFPHTTPConnection); override;
+    // Frees the remaining connections once the accept loop has ended
+    Procedure DropIdleConnections; override;
   end;
 
   { TFPPooledConnectionHandler }
@@ -302,6 +380,8 @@ Type
          FOnDone: TNotifyEvent;
        Protected
          procedure DoExecute; override;
+         // Releases the claim on the connection of a task that never runs
+         procedure DoCancel; override;
        Public
          Constructor Create(aConnection : TFPHTTPConnection; aOnConnectionDone : TNotifyEvent);
          Property Connection : TFPHTTPConnection Read FConnection;
@@ -312,6 +392,8 @@ Type
     procedure CheckRequest(aConnection: TFPHTTPConnection; var {%H-}aContinue: Boolean); virtual;
   Public
     Procedure CloseSockets; override;
+    // Frees the remaining connections once the accept loop and the pool threads have ended
+    Procedure DropIdleConnections; override;
     procedure CheckRequests; override;
     Constructor Create(aServer : TFPCustomHttpServer); override;
     Destructor Destroy; override;
@@ -380,12 +462,16 @@ Type
     FOnLog: THTTPLogEvent;
     FOnRequest: THTTPServerRequestHandler;
     FOnRequestError: TRequestErrorHandler;
+    FOnRequestContentStream: TRequestContentStreamEvent;
     FOnUnexpectedError: TRequestErrorHandler;
     FAddress: string;
     FPort: Word;
     FQueueSize: Word;
     FRequestReadTimeout: Integer;
+    FRequestHeaderTimeout: Integer;
+    FRequestBodyMinRate: Integer;
     FSend503OnMaxConnections: Boolean;
+    FSendErrorResponses: Boolean;
     FStrictASCIIURL: Boolean;
     FServer : TInetServer;
     FLoadActivate : Boolean;
@@ -447,6 +533,8 @@ Type
     Function CreateResponse(ARequest : TFPHTTPConnectionRequest) : TFPHTTPConnectionResponse; virtual;
     Procedure InitRequest({%H-}ARequest : TFPHTTPConnectionRequest); virtual;
     Procedure InitResponse({%H-}AResponse : TFPHTTPConnectionResponse); virtual;
+    // True when the body of aRequest must be read through its ContentStream. Calls OnRequestContentStream.
+    Function DoRequestContentStream(aRequest : TFPHTTPConnectionRequest) : Boolean; virtual;
     // Called on accept errors
     procedure DoAcceptError(Sender: TObject; {%H-}ASocket: TFPSocket; {%H-}E: Exception;  var ErrorAction: TAcceptErrorAction); virtual;
     // Called when accept is idle. Will check for new requests.
@@ -469,9 +557,6 @@ Type
     procedure StopServerSocket; virtual;
     // free server socket instance
     Procedure FreeServerSocket; virtual;
-    // Handle request. This calls OnRequest. It can be overridden by descendants to provide standard handling.
-    procedure HandleRequest(Var ARequest: TFPHTTPConnectionRequest;
-                            Var AResponse : TFPHTTPConnectionResponse); virtual;
     // Called when a connection encounters an unexpected error. Will call OnRequestError when set.
     procedure HandleRequestError(Sender: TObject; E: Exception); virtual;
     // Called when a connection encounters an error outside the request. Will call OnUnexpectedError when set.
@@ -497,6 +582,9 @@ Type
     class constructor init;
     Constructor Create(AOwner : TComponent); override;
     Destructor Destroy; override;
+    // Handle request. This calls OnRequest. It can be overridden by descendants to provide standard handling.
+    procedure HandleRequest(Var ARequest: TFPHTTPConnectionRequest;
+                            Var AResponse : TFPHTTPConnectionResponse); virtual;
     Function RegisterUpdateHandler(Const aName : string; const OnCheck : THandlesUpgradeEvent; const OnUpgrade : TUpgradeConnectionEvent) : TUpgradeHandlerItem;
     Procedure UnRegisterUpdateHandler(Const aName : string);
     // Register the HTTP/2 prior-knowledge adopt callback. Additive, callback-based
@@ -530,6 +618,9 @@ Type
     Property OnRequest : THTTPServerRequestHandler Read FOnRequest Write FOnRequest;
     // Called when an unexpected error occurs during handling of the request. Sender is the TFPHTTPConnection.
     Property OnRequestError : TRequestErrorHandler Read FOnRequestError Write FOnRequestError;
+    // Called after the headers of a request with a body. Setting aStreamed leaves the body unread:
+    //   the handler reads it from aRequest.ContentStream, and the server discards what it leaves.
+    Property OnRequestContentStream : TRequestContentStreamEvent Read FOnRequestContentStream Write FOnRequestContentStream;
     // Called when an unexpected error occurs outside the request. Sender is either the TFPHTTPConnection or TFPCustomHttpServer
     Property OnUnexpectedError : TRequestErrorHandler Read FOnUnexpectedError Write FOnUnexpectedError;
     // Called when there are no connections waiting.
@@ -548,11 +639,17 @@ Type
     Property MaxLiveConnectionCount : Integer Read FMaxLiveConnectionCount Write FMaxLiveConnectionCount Default DefaultMaxLiveConnectionCount;
     // If true, when max connections is reached, send a 503. If false, connection is simply closed.
     property Send503OnMaxConnections : Boolean Read FSend503OnMaxConnections Write FSend503OnMaxConnections Default True;
+    // If true, a malformed or refused request gets a response with its error status before the connection is closed.
+    property SendErrorResponses : Boolean Read FSendErrorResponses Write FSendErrorResponses Default True;
     // Per-read socket time-out (ms) used while reading a request (headers and content).
     //   Set as SO_RCVTIMEO/SO_SNDTIMEO on the connection socket, so it limits a single recv/send call,
     //   not the total request time. Protects against clients that connect and then stall mid-request
     //   (e.g. slowloris, or non-HTTP clients sending a TLS handshake to a plaintext port). 0 disables.
     Property RequestReadTimeout : Integer Read FRequestReadTimeout Write FRequestReadTimeout Default DefaultRequestReadTimeout;
+    // Time (ms) from the first byte of a request to the end of its headers; 408 when exceeded. 0 disables.
+    Property RequestHeaderTimeout : Integer Read FRequestHeaderTimeout Write FRequestHeaderTimeout Default DefaultRequestHeaderTimeout;
+    // Average rate (bytes/s) a request body must arrive at after a first RequestReadTimeout; 408 when slower. 0 disables.
+    Property RequestBodyMinRate : Integer Read FRequestBodyMinRate Write FRequestBodyMinRate Default DefaultRequestBodyMinRate;
     // If True (the default), the complete request line - including the URL - must be printable US-ASCII.
     //   If False, only the method and HTTP-version tokens are validated, so a URL may contain raw
     //   (non percent-encoded) high bytes. Switch off only if you must accept such non-conforming clients.
@@ -590,6 +687,7 @@ Type
     property ThreadMode;
     Property OnRequest;
     Property OnRequestError;
+    Property OnRequestContentStream;
     Property OnAcceptIdle;
     Property AcceptIdleTimeout;
     Property KeepConnections;
@@ -602,7 +700,10 @@ Type
     Property MaxLineLength;
     Property MaxHeaderCount;
     Property RequestReadTimeout;
+    Property RequestHeaderTimeout;
+    Property RequestBodyMinRate;
     Property StrictASCIIURL;
+    Property SendErrorResponses;
   end;
 
   EHTTPServer = Class(EHTTP);
@@ -620,7 +721,13 @@ implementation
 resourcestring
   SErrSocketActive    =  'Operation not allowed while server is active';
   SErrReadingSocket   = 'Error reading data from the socket';
+  SErrIncompleteBody  = 'Request body incomplete: %d of %d bytes received';
+  SErrBodyConnectionClosed = 'Connection closed after %d bytes of the request body';
+  SErrContentStreamReadOnly = 'The request content stream is read-only';
+  SErrContentStreamSeek = 'The request content stream cannot seek';
+  SErrAcceptFailed    = 'Error accepting a connection: %s: %s';
   SErrRequestReadTimeout = 'Time-out after %d ms reading request from %s (connection %s), closing connection';
+  SErrRequestDeadline = 'Request from %s (connection %s) not received in time, closing connection';
   SErrMissingProtocol = 'Missing HTTP protocol version in request "%s"';
   SErrInvalidRequestLine = 'Invalid characters in request line "%s"';
   SErrInvalidMethod = 'Invalid HTTP method in request line "%s"';
@@ -637,6 +744,18 @@ resourcestring
   SErrLogMissingProtocol = 'Missing HTTP protocol version in first line "%s" for request';
   SWarnEmptyRequest = 'Empty request detected.';
   SerrRequestHeaderTooLong = 'Request Header exceeds maximum size (%d)';
+  SErrInvalidHeaderName = 'Invalid header field name in "%s"';
+  SErrInvalidContentLength = 'Invalid Content-Length "%s"';
+  SErrConflictingContentLength = 'Conflicting Content-Length headers: "%s" and "%s"';
+  SErrTransferEncodingNotSupported = 'Transfer-Encoding "%s" in a request is not supported';
+  SErrInvalidTransferEncoding = 'Invalid Transfer-Encoding "%s"';
+  SErrTransferEncodingWithLength = 'Request has both Transfer-Encoding and Content-Length';
+  SErrTransferEncodingVersion = 'Transfer-Encoding in a HTTP/%s request';
+  SErrInvalidChunkSize = 'Invalid chunk size line "%s"';
+  SErrInvalidChunkEnd = 'Chunk data not followed by CRLF';
+  SErrTooManyTrailers = 'Too many trailer fields';
+  SErrPayloadTooLarge = 'Payload size exceeds maximum size';
+  SErrSendingErrorResponse = 'Exception sending %d error response: %s: %s';
 
 { TFPHTTPConnectionRequest }
 
@@ -708,6 +827,12 @@ begin
   FConnection:=aConnection;
 end;
 
+procedure TFPPooledConnectionHandler.THandleRequestTask.DoCancel;
+begin
+  FConnection.ReleaseClaim;
+  inherited DoCancel;
+end;
+
 procedure TFPPooledConnectionHandler.THandleRequestTask.DoExecute;
 begin
   Try
@@ -747,7 +872,8 @@ procedure TFPPooledConnectionHandler.ScheduleRequest(aConnection: TFPHTTPConnect
 
 begin
   // So we don't schedule it again while it is waiting to be handled.
-  aConnection.SetBusy;
+  if not aConnection.TryClaim then
+    exit;
   FPool.AddTask(THandleRequestTask.Create(aConnection,@ConnectionDone));
 end;
 
@@ -763,7 +889,7 @@ begin
     exit;
   end;
   // Use non-blocking check (timeout=0) to avoid blocking the accept thread
-  if (Not aConnection.IsUpgraded) and aConnection.Socket.CanRead(0) then
+  if (Not aConnection.IsUpgraded) and aConnection.DataPending(0) then
     ScheduleRequest(aConnection);
 end;
 
@@ -771,6 +897,25 @@ procedure TFPPooledConnectionHandler.CloseSockets;
 begin
   FPool.CancelQueuedTasks;
   inherited CloseSockets;
+end;
+
+procedure TFPPooledConnectionHandler.DropIdleConnections;
+
+const
+  MaxWaitMS = 10000;
+
+var
+  lStart: QWord;
+
+begin
+  WaitForAcceptLoop(MaxWaitMS);
+  if FPool is TFPSimpleThreadPool then
+    begin
+    lStart:=GetTickCount64;
+    while (TFPSimpleThreadPool(FPool).BusyThreadCount>0) and (GetTickCount64-lStart<MaxWaitMS) do
+      Sleep(10);
+    end;
+  FreeIdleConnections;
 end;
 
 procedure TFPPooledConnectionHandler.ConnectionDone(Sender: TObject);
@@ -781,7 +926,9 @@ var
 begin
   aConn:=Sender as TFPHTTPConnection;
   if Not aConn.AllowNewRequest then
-    RemoveConnection(aConn);
+    RemoveConnection(aConn)
+  else if Server.Active and not aConn.IsUpgraded and aConn.DataPending(0) then
+    ScheduleRequest(aConn);
 end;
 
 procedure TFPPooledConnectionHandler.HandleConnection(aConnection: TFPHTTPConnection);
@@ -848,6 +995,45 @@ begin
   aConnection.Free;
 end;
 
+procedure TFPHTTPServerConnectionListHandler.WaitForAcceptLoop(aTimeoutMS: Integer);
+
+var
+  lStart: QWord;
+
+begin
+  lStart:=GetTickCount64;
+  while Server.Active and (GetTickCount64-lStart<QWord(aTimeoutMS)) do
+    Sleep(10);
+end;
+
+procedure TFPHTTPServerConnectionListHandler.FreeIdleConnections;
+
+var
+  L : TList;
+  I : Integer;
+  lIdle : Array of TFPHTTPConnection;
+  lCount : Integer;
+
+begin
+  lIdle:=Nil;
+  lCount:=0;
+  L:=FList.LockList;
+  try
+    SetLength(lIdle,L.Count);
+    For I:=L.Count-1 downto 0 do
+      if TFPHTTPConnection(L[i]).TryClaim then
+        begin
+        lIdle[lCount]:=TFPHTTPConnection(L[i]);
+        Inc(lCount);
+        L.Delete(I);
+        end;
+  finally
+    FList.UnlockList;
+  end;
+  For I:=0 to lCount-1 do
+    lIdle[I].Free;
+end;
+
 constructor TFPHTTPServerConnectionListHandler.Create(aServer: TFPCustomHTTPServer);
 begin
   inherited Create(aServer);
@@ -892,7 +1078,12 @@ end;
 procedure TFPThreadedConnectionHandler.HandleConnection(aConnection: TFPHTTPConnection);
 begin
   Inherited; // Adds to list
-  TFPHTTPConnectionThread.CreateConnection(aConnection,@ConnectionDone);
+  try
+    TFPHTTPConnectionThread.CreateConnection(aConnection,@ConnectionDone);
+  except
+    RemoveConnection(aConnection);
+    Raise;
+  end;
 end;
 
 
@@ -925,13 +1116,20 @@ begin
   { Handle a request only when data is actually waiting: 
     this is what keeps idle and preconnect sockets from blocking the single thread. 
     Reading/handling is synchronous. }
-  if aConnection.Socket.CanRead(0) then
+  if aConnection.DataPending(0) then
     begin
     aConnection.HandleRequest;
     // Close now unless the connection was kept alive for a further request.
     if aConnection.IsUpgraded or aConnection.EmptyDetected or not aConnection.AllowNewRequest then
       RemoveConnection(aConnection);
     end;
+end;
+
+
+procedure TFPPolledConnectionHandler.DropIdleConnections;
+begin
+  WaitForAcceptLoop(10000);
+  FreeIdleConnections;
 end;
 
 
@@ -1018,6 +1216,11 @@ begin
   inherited Destroy;
 end;
 
+procedure TFPHTTPServerConnectionHandler.DropIdleConnections;
+begin
+  // Connections end on their own threads
+end;
+
 Function TFPHTTPServerConnectionHandler.WaitForRequests(MaxAttempts: Integer = 10) : Boolean;
 
 Var
@@ -1052,6 +1255,14 @@ begin
   if Assigned(FConnection) and FConnection.LookupHostNames then
     SetHTTPVariable(hvRemoteHost,GetHostNameByAddress(RemoteAddress));
   inherited InitRequestVars;
+end;
+
+
+destructor TFPHTTPConnectionRequest.Destroy;
+
+begin
+  FreeAndNil(FContentStream);
+  inherited Destroy;
 end;
 
 Function SocketAddrToString(ASocketAddr: TSockAddr): String;
@@ -1109,6 +1320,128 @@ begin
 end;
 
 
+Function ParseChunkSize(const aLine : String) : Int64; forward;
+
+
+{ TFPHTTPRequestContentStream }
+
+constructor TFPHTTPRequestContentStream.Create(aConnection: TFPHTTPConnection; aRequest: TFPHTTPConnectionRequest);
+
+begin
+  Inherited Create;
+  FConnection:=aConnection;
+  FChunked:=aRequest.HeaderIsSet(hhTransferEncoding);
+  FStart:=GetTickCount64;
+  if FChunked then
+    FLength:=-1
+  else
+    begin
+    FLength:=aRequest.ContentLength;
+    FRemaining:=FLength;
+    FEOF:=FLength<=0;
+    end;
+end;
+
+
+procedure TFPHTTPRequestContentStream.Finish;
+
+begin
+  FEOF:=True;
+  FRemaining:=0;
+  FConnection.FRequestDeadline:=0;
+end;
+
+
+procedure TFPHTTPRequestContentStream.NextChunk;
+
+var
+  lCount : Integer;
+
+begin
+  if FChunkEndPending then
+    begin
+    if FConnection.ReadString<>'' then
+      Raise EHTTPServer.CreateHelp(SErrInvalidChunkEnd,400);
+    FChunkEndPending:=False;
+    end;
+  FRemaining:=ParseChunkSize(FConnection.ReadString);
+  if FRemaining>0 then
+    Exit;
+  lCount:=0;
+  While FConnection.ReadString<>'' do
+    begin
+    Inc(lCount);
+    if (FConnection.Server.MaxHeaderCount>0) and (lCount>FConnection.Server.MaxHeaderCount) then
+      Raise EHTTPServer.CreateHelp(SErrTooManyTrailers,400);
+    end;
+  Finish;
+end;
+
+
+function TFPHTTPRequestContentStream.GetSize: Int64;
+
+begin
+  Result:=FLength;
+end;
+
+
+function TFPHTTPRequestContentStream.Read(var Buffer; Count: Longint): Longint;
+
+var
+  lCount : Int64;
+
+begin
+  Result:=0;
+  if FEOF or (Count<=0) then
+    Exit;
+  if FChunked and (FRemaining=0) then
+    begin
+    NextChunk;
+    if FEOF then
+      Exit;
+    end;
+  lCount:=Count;
+  if lCount>FRemaining then
+    lCount:=FRemaining;
+  Result:=FConnection.ReadBodyData(Buffer,lCount,FStart,FPosition);
+  Inc(FPosition,Result);
+  Dec(FRemaining,Result);
+  if FRemaining=0 then
+    if FChunked then
+      FChunkEndPending:=True
+    else
+      Finish;
+end;
+
+
+function TFPHTTPRequestContentStream.Write(const Buffer; Count: Longint): Longint;
+
+begin
+  Result:=0;
+  Raise EStreamError.Create(SErrContentStreamReadOnly);
+end;
+
+
+function TFPHTTPRequestContentStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+
+begin
+  if not (((Origin=soCurrent) and (Offset=0))
+          or ((Origin=soBeginning) and (Offset=FPosition))) then
+    Raise EStreamError.Create(SErrContentStreamSeek);
+  Result:=FPosition;
+end;
+
+
+procedure TFPHTTPRequestContentStream.Discard;
+
+var
+  lBuf : Array[0..ReadBufLen-1] of Byte;
+
+begin
+  While Read(lBuf,SizeOf(lBuf))>0 do
+    ;
+end;
+
 
 procedure TFPHTTPConnectionResponse.DoSendHeaders(Headers: TStrings);
 
@@ -1118,6 +1451,7 @@ Var
 begin
   if Connection.IsUpgraded then
     exit;
+  Connection.FResponseStarted:=True;
   S:=Format('HTTP/1.1 %3d %s'#13#10,[Code,GetHTTPStatusText(Code)]);
   For I:=0 to Headers.Count-1 do
     S:=S+UTF8Encode(Headers[i]+#13#10);
@@ -1244,11 +1578,22 @@ end;
 
 procedure TFPCustomHttpServer.DoAcceptError(Sender: TObject; ASocket: TFPSocket;
   E: Exception; var ErrorAction: TAcceptErrorAction);
+
+const
+  AcceptErrorDelay = 50; // ms
+
 begin
   If Not Active then
-    ErrorAction:=AEAStop
-  else
-    ErrorAction:=AEARaise
+    begin
+    ErrorAction:=AEAStop;
+    Exit;
+    end;
+  ErrorAction:=AEAIgnore;
+  if CanLog(hlmError) then
+    DoLog(hlmError,SErrAcceptFailed,[E.ClassName,E.Message]);
+  // Back off after a failed accept
+  if (E is ESocketError) and (ESocketError(E).Code=seAcceptFailed) then
+    Sleep(AcceptErrorDelay);
 end;
 
 function TFPCustomHttpServer.GetActive: Boolean;
@@ -1346,10 +1691,16 @@ begin
 end;
 
 procedure TFPCustomHttpServer.StopServerSocket;
+
+var
+  lServer: TInetServer;
+
 begin
   if CanLog(hlmCloseSocket) then
     DoLog(hlmCloseSocket,SStopSocket,[Port]);
-  FServer.StopAccepting(False);
+  lServer:=FServer;
+  if Assigned(lServer) then
+    lServer.StopAccepting(AcceptIdleTimeout=0);
 end;
 
 procedure TFPCustomHttpServer.SetActive(const AValue: Boolean);
@@ -1455,6 +1806,15 @@ procedure TFPCustomHttpServer.InitResponse(AResponse: TFPHTTPConnectionResponse
   );
 begin
 
+end;
+
+
+function TFPCustomHttpServer.DoRequestContentStream(aRequest: TFPHTTPConnectionRequest): Boolean;
+
+begin
+  Result:=False;
+  if Assigned(FOnRequestContentStream) then
+    FOnRequestContentStream(Self,aRequest,Result);
 end;
 
 function TFPCustomHttpServer.CreateConnection(Data: TSocketStream): TFPHTTPConnection;
@@ -1605,10 +1965,10 @@ begin
   FServer.OnConnect:=@DOConnect;
   FServer.OnAcceptSocketError:=@DoAcceptError;
   FServer.OnIdle:=@DoAcceptIdle;
-  { tmPolled relies on the accept-idle tick to poll connections for pending data.
+  { tmPolled and tmThreadPool rely on the accept-idle tick to poll connections for pending data.
     Without a timeout, accept() would block indefinitely and connections would never
     be polled, so fall back to a sensible default poll interval. }
-  if (ThreadMode=tmPolled) and (AcceptIdleTimeout=0) then
+  if (ThreadMode in [tmPolled,tmThreadPool]) and (AcceptIdleTimeout=0) then
     FServer.AcceptIdleTimeOut:=DefaultPolledAcceptIdleTimeout
   else
     FServer.AcceptIdleTimeOut:=AcceptIdleTimeout;
@@ -1649,7 +2009,10 @@ begin
   FMaxBodySize:=DefaultMaxBodySize;
   FMaxLiveConnectionCount:=DefaultMaxLiveConnectionCount;
   FSend503OnMaxConnections:=True;
+  FSendErrorResponses:=True;
   FRequestReadTimeout:=DefaultRequestReadTimeout;
+  FRequestHeaderTimeout:=DefaultRequestHeaderTimeout;
+  FRequestBodyMinRate:=DefaultRequestBodyMinRate;
   FStrictASCIIURL:=True;
 end;
 
@@ -1709,6 +2072,7 @@ begin
     // first wait for open requests to finish and get closed automatically
     // Force close
     FConnectionHandler.CloseSockets;
+    FConnectionHandler.DropIdleConnections;
     // all requests must be destroyed - wait infinitely
     FConnectionHandler.WaitForRequests(High(Integer));
   end;
@@ -1775,7 +2139,7 @@ function TFPHTTPConnection.ReadString : String;
   Procedure FillBuffer;
 
   Var
-    R : Integer;
+    R, lWait : Integer;
 
   begin
     // Do not block indefinitely while reading a request. If a read time-out is
@@ -1783,8 +2147,8 @@ function TFPHTTPConnection.ReadString : String;
     // request (an idle/preconnect socket) or it stalled mid-request (slowloris).
     // CanRead uses select(), so it is portable and tells us "no data within timeout"
     // without depending on platform errno values. The two cases are handled below.
-    if Assigned(Server) and (Server.RequestReadTimeout>0)
-       and not FSocket.CanRead(Server.RequestReadTimeout) then
+    lWait:=ReadWaitTime;
+    if (lWait>0) and not FSocket.CanRead(lWait) then
       begin
       // Distinguish an idle connection from a stalled request. If not a single byte
       // of the current request has arrived, the peer opened the connection but sent
@@ -1797,8 +2161,7 @@ function TFPHTTPConnection.ReadString : String;
         FBuffer:='';
         Exit;
         end;
-      Raise EHTTPServerTimeout.CreateFmtHelp(SErrRequestReadTimeout,
-              [Server.RequestReadTimeout,NetAddrToStr(FSocket.RemoteAddress.sin_addr),ConnectionID],408);
+      RaiseReadTimeout;
       end;
     SetLength(FBuffer,ReadBufLen);
     r:=FSocket.Read(FBuffer[1],ReadBufLen);
@@ -1806,8 +2169,12 @@ function TFPHTTPConnection.ReadString : String;
       Raise EHTTPServer.Create(SErrReadingSocket);
     if (r<ReadBuflen) then
       SetLength(FBuffer,r);
-    if (r>0) then
+    if (r>0) and not FRequestDataReceived then
+      begin
       FRequestDataReceived:=True;
+      if Assigned(Server) and (Server.RequestHeaderTimeout>0) then
+        FRequestDeadline:=GetTickCount64+QWord(Server.RequestHeaderTimeout);
+      end;
   end;
 
 Var
@@ -1889,6 +2256,52 @@ begin
     Server.DoLog(hlmError,SErrorDuringRequest,[E.ClassName,E.Message]);
 end;
 
+procedure TFPHTTPConnection.SendErrorResponse(E: Exception);
+
+Var
+  lCode,lRead,lTotal : Integer;
+  lText,lBody,lResponse : String;
+  lEnd : QWord;
+  lBuf : Array[0..ReadBufLen-1] of Byte;
+
+begin
+  if not (E is EHTTP) or FResponseStarted or IsUpgraded or not Assigned(FSocket) then
+    Exit;
+  if Assigned(Server) and not Server.SendErrorResponses then
+    Exit;
+  lCode:=EHTTP(E).StatusCode;
+  if (lCode<400) or (lCode>599) then
+    Exit;
+  FResponseStarted:=True;
+  lText:=GetHTTPStatusText(lCode);
+  lBody:=IntToStr(lCode)+' '+lText;
+  lResponse:='HTTP/1.1 '+lBody+#13#10
+            +'Content-Type: text/plain'#13#10
+            +'Content-Length: '+IntToStr(Length(lBody))+#13#10
+            +'Connection: close'#13#10
+            +#13#10
+            +lBody;
+  try
+    FSocket.WriteBuffer(lResponse[1],Length(lResponse));
+    fpShutdown(FSocket.Handle,SHUT_WR);
+    // Discard remaining request data, at most 64 KB or 1 second, until the client closes
+    lTotal:=0;
+    lEnd:=GetTickCount64+1000;
+    While (lTotal<65536) and (GetTickCount64<lEnd) and FSocket.CanRead(100) do
+      begin
+      lRead:=FSocket.Read(lBuf,SizeOf(lBuf));
+      if lRead<=0 then
+        Break;
+      Inc(lTotal,lRead);
+      end;
+  except
+    On E2 : Exception do
+      if Assigned(Server) and Server.CanLog(hlmError) then
+        Server.DoLog(hlmError,SErrSendingErrorResponse,[lCode,E2.ClassName,E2.Message]);
+  end;
+end;
+
+
 procedure TFPHTTPConnection.HandleUnexpectedError(E: Exception);
 begin
   If Assigned(FOnUnexpectedError) then
@@ -1897,9 +2310,39 @@ begin
      Server.DoLog(hlmError,SErrorDuringRequest,[E.ClassName,E.Message]);
 end;
 
+function TFPHTTPConnection.ReadWaitTime: Integer;
+
+var
+  lNow : QWord;
+
+begin
+  Result:=0;
+  if Assigned(Server) then
+    Result:=Server.RequestReadTimeout;
+  if FRequestDeadline=0 then
+    Exit;
+  lNow:=GetTickCount64;
+  if lNow>=FRequestDeadline then
+    RaiseReadTimeout;
+  if (Result=0) or (FRequestDeadline-lNow<QWord(Result)) then
+    Result:=FRequestDeadline-lNow;
+end;
+
+
+procedure TFPHTTPConnection.RaiseReadTimeout;
+
+begin
+  if (FRequestDeadline<>0) and (GetTickCount64>=FRequestDeadline) then
+    Raise EHTTPServerTimeout.CreateFmtHelp(SErrRequestDeadline,
+            [NetAddrToStr(FSocket.RemoteAddress.sin_addr),ConnectionID],408);
+  Raise EHTTPServerTimeout.CreateFmtHelp(SErrRequestReadTimeout,
+          [Server.RequestReadTimeout,NetAddrToStr(FSocket.RemoteAddress.sin_addr),ConnectionID],408);
+end;
+
+
 procedure TFPHTTPConnection.SetupSocket;
 begin
-{$if defined(FreeBSD) or defined(Linux)}
+{$if defined(FreeBSD) or defined(Linux) or defined(Haiku)}
   FSocket.ReadFlags:=MSG_NOSIGNAL;
   FSocket.WriteFlags:=MSG_NOSIGNAL;
 {$endif}
@@ -1911,11 +2354,46 @@ end;
 
 procedure TFPHTTPConnection.SetBusy;
 begin
-  FBusy:=True;
+  FBusy:=1;
+end;
+
+
+function TFPHTTPConnection.TryClaim: Boolean;
+
+begin
+  Result:=InterlockedCompareExchange(FBusy,1,0)=0;
+end;
+
+
+procedure TFPHTTPConnection.ReleaseClaim;
+
+begin
+  InterlockedExchange(FBusy,0);
+end;
+
+
+function TFPHTTPConnection.GetBusy: Boolean;
+
+begin
+  Result:=FBusy<>0;
 end;
 
 procedure TFPHTTPConnection.InterPretHeader(ARequest: TFPHTTPConnectionRequest;
   const AHeader: String);
+
+  // Content-Length is 1 to 18 decimal digits: no sign, no hex prefix, no Int64 overflow
+  Function IsValidLength(const aValue : String) : Boolean;
+
+  Var
+    J : Integer;
+
+  begin
+    Result:=(aValue<>'') and (Length(aValue)<=18);
+    if Result then
+      For J:=1 to Length(aValue) do
+        if not (aValue[J] in ['0'..'9']) then
+          Exit(False);
+  end;
 
 Var
   P : Integer;
@@ -1930,12 +2408,56 @@ begin
     Exit;
     end;
   N:=Copy(V,1,P-1);
-  if SameText(N,'Upgrade') then
-    V:=V;
+  // RFC 9112 5.1: whitespace between field name and colon (or obs-fold) is a 400
+  if (N='') or (N[1] in [' ',#9]) or (N[Length(N)] in [' ',#9]) then
+    Raise EHTTPServer.CreateFmtHelp(SErrInvalidHeaderName,[EscapeLogText(AHeader)],400);
   Delete(V,1,P);
   V:=Trim(V);
+  if SameText(N,HTTPHeaderNames[hhContentLength]) then
+    begin
+    if not IsValidLength(V) then
+      Raise EHTTPServer.CreateFmtHelp(SErrInvalidContentLength,[EscapeLogText(V)],400);
+    if ARequest.HeaderIsSet(hhContentLength) and (ARequest.GetHeader(hhContentLength)<>V) then
+      Raise EHTTPServer.CreateFmtHelp(SErrConflictingContentLength,
+              [EscapeLogText(ARequest.GetHeader(hhContentLength)),EscapeLogText(V)],400);
+    end
+  else if SameText(N,HTTPHeaderNames[hhTransferEncoding]) then
+    begin
+    if V='' then
+      Raise EHTTPServer.CreateFmtHelp(SErrInvalidTransferEncoding,[''],400);
+    // Repeated Transfer-Encoding fields form one comma-separated list
+    if ARequest.HeaderIsSet(hhTransferEncoding) then
+      V:=ARequest.GetHeader(hhTransferEncoding)+', '+V;
+    end;
   ARequest.SetFieldByName(N,V);
 end;
+
+
+procedure TFPHTTPConnection.CheckRequestFraming(ARequest: TFPHTTPConnectionRequest);
+
+Var
+  lValue,lLast,lFirst : String;
+  P : Integer;
+
+begin
+  if not ARequest.HeaderIsSet(hhTransferEncoding) then
+    Exit;
+  lValue:=ARequest.GetHeader(hhTransferEncoding);
+  if ARequest.HttpVersion<>'1.1' then
+    Raise EHTTPServer.CreateFmtHelp(SErrTransferEncodingVersion,[EscapeLogText(ARequest.HttpVersion)],400);
+  if ARequest.HeaderIsSet(hhContentLength) then
+    Raise EHTTPServer.CreateHelp(SErrTransferEncodingWithLength,400);
+  P:=Length(lValue);
+  While (P>0) and (lValue[P]<>',') do
+    Dec(P);
+  lLast:=Trim(Copy(lValue,P+1,Length(lValue)-P));
+  lFirst:=Trim(Copy(lValue,1,P-1));
+  if not SameText(lLast,'chunked') then
+    Raise EHTTPServer.CreateFmtHelp(SErrInvalidTransferEncoding,[EscapeLogText(lValue)],400);
+  if lFirst<>'' then
+    Raise EHTTPServer.CreateFmtHelp(SErrTransferEncodingNotSupported,[EscapeLogText(lValue)],501);
+end;
+
 
 procedure TFPHTTPConnection.ParseStartLine(Request : TFPHTTPConnectionRequest;
   AStartLine : String);
@@ -2028,62 +2550,210 @@ procedure TFPHTTPConnection.ReadRequestContent(
   ARequest: TFPHTTPConnectionRequest);
 
 Var
-  P,R : integer;
   L : SizeInt;
   S : TBytes;
 
 begin
+  if ARequest.HeaderIsSet(hhTransferEncoding) then
+    begin
+    ReadChunkedContent(ARequest);
+    Exit;
+    end;
   S:=[];
   L:=ARequest.ContentLength;
   if (Server.MaxBodySize>0) and (L>Server.MaxBodySize) then
-    PayloadTooLarge('Payload size exceeds maximum size');
+    PayloadTooLarge(SErrPayloadTooLarge);
   If (L>0) then
     begin
     SetLength(S,L);
-    P:=Length(FBuffer);
-    if (P>0) then
-      begin
-      if P>L then
-        P:=L;
-      Move(FBuffer[1],S[0],P);
-      FBuffer:='';
-      L:=L-P;
-      end;
-    R:=1;
-    While (L>0) and (R>0) do
-      begin
-      // Same stall protection as the header reader: a client that announced a
-      // body but stops sending must not block the connection indefinitely.
-      if Assigned(Server) and (Server.RequestReadTimeout>0)
-         and not FSocket.CanRead(Server.RequestReadTimeout) then
-        Raise EHTTPServerTimeout.CreateFmtHelp(SErrRequestReadTimeout,
-                [Server.RequestReadTimeout,NetAddrToStr(FSocket.RemoteAddress.sin_addr),ConnectionID],408);
-      R:=FSocket.Read(S[p],L);
-      If R<0 then
-        Raise EHTTPServer.Create(SErrReadingSocket);
-      if (R>0) then
-        begin
-        P:=P+R;
-        L:=L-R;
-        end;
-      end;
+    ReadBodyBytes(S,0,L,GetTickCount64);
+    FRequestDeadline:=0;
     end;
   ARequest.ContentBytes:=S;
 end;
 
+
+procedure TFPHTTPConnection.ReadBodyBytes(var aBytes: TBytes; aOffset, aCount: SizeInt; aStart: QWord);
+
+Var
+  lDone,lRead : SizeInt;
+  lWait,lGrace,lRate : Integer;
+  Err : EHTTPServer;
+
+begin
+  lDone:=Length(FBuffer);
+  if lDone>aCount then
+    lDone:=aCount;
+  if lDone>0 then
+    begin
+    Move(FBuffer[1],aBytes[aOffset],lDone);
+    Delete(FBuffer,1,lDone);
+    end;
+  lGrace:=0;
+  lRate:=0;
+  if Assigned(Server) then
+    begin
+    lRate:=Server.RequestBodyMinRate;
+    lGrace:=Server.RequestReadTimeout;
+    end;
+  if lGrace<=0 then
+    lGrace:=DefaultRequestReadTimeout;
+  lRead:=1;
+  While (lDone<aCount) and (lRead>0) do
+    begin
+    // Deadline for the minimum body rate, counted over the whole body
+    if lRate>0 then
+      FRequestDeadline:=aStart+QWord(lGrace)+QWord(Int64(aOffset+lDone)*1000 div lRate);
+    lWait:=ReadWaitTime;
+    if (lWait>0) and not FSocket.CanRead(lWait) then
+      RaiseReadTimeout;
+    lRead:=FSocket.Read(aBytes[aOffset+lDone],aCount-lDone);
+    If lRead<0 then
+      Raise EHTTPServer.Create(SErrReadingSocket);
+    Inc(lDone,lRead);
+    end;
+  if lDone<aCount then
+    begin
+    Err:=EHTTPServer.CreateFmt(SErrIncompleteBody,[aOffset+lDone,aOffset+aCount]);
+    Err.StatusCode:=400;
+    Err.StatusText:='BAD REQUEST';
+    Raise Err;
+    end;
+end;
+
+
+// chunk-size [ BWS ";" chunk-ext ]: 1 or more hex digits, at most 15 significant ones
+Function ParseChunkSize(const aLine : String) : Int64;
+
+Var
+  S : String;
+  P,J : Integer;
+
+begin
+  S:=aLine;
+  P:=Pos(';',S);
+  if P>0 then
+    SetLength(S,P-1);
+  While (S<>'') and (S[Length(S)] in [' ',#9]) do
+    SetLength(S,Length(S)-1);
+  P:=1;
+  While (P<Length(S)) and (S[P]='0') do
+    Inc(P);
+  if (S='') or (Length(S)-P+1>15) then
+    Raise EHTTPServer.CreateFmtHelp(SErrInvalidChunkSize,[EscapeLogText(aLine)],400);
+  Result:=0;
+  For J:=P to Length(S) do
+    case S[J] of
+      '0'..'9' : Result:=Result*16+Ord(S[J])-Ord('0');
+      'A'..'F' : Result:=Result*16+Ord(S[J])-Ord('A')+10;
+      'a'..'f' : Result:=Result*16+Ord(S[J])-Ord('a')+10;
+    else
+      Raise EHTTPServer.CreateFmtHelp(SErrInvalidChunkSize,[EscapeLogText(aLine)],400);
+    end;
+end;
+
+
+function TFPHTTPConnection.ReadBodyData(var aBuffer; aCount: SizeInt; aStart: QWord; aDone: Int64): SizeInt;
+
+Var
+  lWait,lGrace,lRate : Integer;
+
+begin
+  Result:=Length(FBuffer);
+  if Result>0 then
+    begin
+    if Result>aCount then
+      Result:=aCount;
+    Move(FBuffer[1],aBuffer,Result);
+    Delete(FBuffer,1,Result);
+    Exit;
+    end;
+  lGrace:=0;
+  lRate:=0;
+  if Assigned(Server) then
+    begin
+    lRate:=Server.RequestBodyMinRate;
+    lGrace:=Server.RequestReadTimeout;
+    end;
+  if lGrace<=0 then
+    lGrace:=DefaultRequestReadTimeout;
+  if lRate>0 then
+    FRequestDeadline:=aStart+QWord(lGrace)+QWord(aDone*1000 div lRate);
+  lWait:=ReadWaitTime;
+  if (lWait>0) and not FSocket.CanRead(lWait) then
+    RaiseReadTimeout;
+  Result:=FSocket.Read(aBuffer,aCount);
+  If Result<0 then
+    Raise EHTTPServer.Create(SErrReadingSocket);
+  if Result=0 then
+    Raise EHTTPServer.CreateFmtHelp(SErrBodyConnectionClosed,[aDone],400);
+end;
+
+
+procedure TFPHTTPConnection.ReadChunkedContent(ARequest: TFPHTTPConnectionRequest);
+
+Var
+  lBody : TBytes;
+  lSize : Int64;
+  lTotal : SizeInt;
+  lStart : QWord;
+  lCount : Integer;
+
+begin
+  lBody:=[];
+  lTotal:=0;
+  lStart:=GetTickCount64;
+  Repeat
+    lSize:=ParseChunkSize(ReadString);
+    if lSize>0 then
+      begin
+      if (lSize>High(SizeInt)-lTotal)
+         or ((Server.MaxBodySize>0) and (lTotal+lSize>Server.MaxBodySize)) then
+        PayloadTooLarge(SErrPayloadTooLarge);
+      SetLength(lBody,lTotal+lSize);
+      ReadBodyBytes(lBody,lTotal,lSize,lStart);
+      Inc(lTotal,lSize);
+      if ReadString<>'' then
+        Raise EHTTPServer.CreateHelp(SErrInvalidChunkEnd,400);
+      end;
+  Until lSize=0;
+  lCount:=0;
+  While ReadString<>'' do
+    begin
+    Inc(lCount);
+    if (Server.MaxHeaderCount>0) and (lCount>Server.MaxHeaderCount) then
+      Raise EHTTPServer.CreateHelp(SErrTooManyTrailers,400);
+    end;
+  FRequestDeadline:=0;
+  ARequest.SetHeader(hhTransferEncoding,'');
+  ARequest.ContentLength:=lTotal;
+  ARequest.ContentBytes:=lBody;
+end;
+
 function TFPHTTPConnection.ReadRequestHeaders: TFPHTTPConnectionRequest;
+
+Const
+  MaxLeadingEmptyLines = 4;
 
 Var
   StartLine,S : String;
   Err : EHTTP;
   Count : integer;
+  lHadData : Boolean;
 
 begin
   Result:=Nil;
   // A fresh request starts here: no byte received yet. This lets FillBuffer treat a
   // first-byte read time-out as an idle connection rather than a slowloris stall.
   FRequestDataReceived:=False;
-  StartLine:=ReadString;
+  FRequestDeadline:=0;
+  // Empty lines before the request line are skipped (RFC 9112 2.2)
+  Count:=0;
+  repeat
+    lHadData:=FBuffer<>'';
+    StartLine:=ReadString;
+    Inc(Count);
+  until (StartLine<>'') or not (lHadData or FRequestDataReceived) or (Count>MaxLeadingEmptyLines);
   if StartLine='' then
     exit;
   Result:=Server.CreateRequest;
@@ -2105,6 +2775,8 @@ begin
         Raise Err;
         end;
     Until (S='');
+    CheckRequestFraming(Result);
+    FRequestDeadline:=0;
     Result.RemoteAddress :=  NetAddrToStr(FSocket.RemoteAddress.sin_addr);
     Result.ServerPort := FServer.Port;
   except
@@ -2119,9 +2791,14 @@ begin
   Result:=Result and KeepConnections and KeepAlive and (Socket.LastError=0) ;
 end;
 
+function TFPHTTPConnection.DataPending(aTimeout: Integer): Boolean;
+begin
+  Result:=(FBuffer<>'') or Socket.CanRead(aTimeout);
+end;
+
 function TFPHTTPConnection.RequestPending: Boolean;
 begin
-  Result:=(Not IsUpgraded) and Socket.CanRead(KeepConnectionIdleTimeout);
+  Result:=(Not IsUpgraded) and DataPending(KeepConnectionIdleTimeout);
 end;
 
 constructor TFPHTTPConnection.Create(AServer: TFPCustomHTTPServer;
@@ -2183,6 +2860,7 @@ begin
     FIsUpgraded:=True;
     Exit;
     end;
+  FResponseStarted:=False;
   // Read headers.
   Resp:=Nil;
   Req:=ReadRequestHeaders;
@@ -2200,8 +2878,13 @@ begin
     //set port
     Req.ServerPort := Server.Port;
     // Read content, if any
-    If Req.ContentLength>0 then
-      ReadRequestContent(Req);
+    If (Req.ContentLength>0) or Req.HeaderIsSet(hhTransferEncoding) then
+      begin
+      if Server.DoRequestContentStream(Req) then
+        Req.FContentStream:=TFPHTTPRequestContentStream.Create(Self,Req)
+      else
+        ReadRequestContent(Req);
+      end;
     Req.InitRequestVars;
     If Server.CheckHTTP2PriorKnowledge(Self,Req) then
       begin
@@ -2234,6 +2917,8 @@ begin
     // And dispatch
     if Server.Active then
       Server.HandleRequest(Req,Resp);
+    if Assigned(Req) and Assigned(Req.ContentStream) then
+      Req.ContentStream.Discard;
     if Assigned(Resp) and (not Resp.ContentSent) then
       Resp.SendContent;
     If Assigned(Server) and Server.CanLog(hlmRequestDone) then
@@ -2285,7 +2970,7 @@ end;
 procedure TFPHTTPConnection.HandleRequest;
 
 begin
-  FBusy:=True;
+  FBusy:=1;
   Try
     if not FIsSocketSetup then
       SetupSocket;
@@ -2295,10 +2980,11 @@ begin
       begin
       FKeepAlive:=False; // don't keep alive connections that failed
       HandleRequestError(E);
+      SendErrorResponse(E);
       end;
   end;
-  FBusy:=False;
   FLastRequestTime:=GetTickCount64;
+  ReleaseClaim;
 end;
 
 

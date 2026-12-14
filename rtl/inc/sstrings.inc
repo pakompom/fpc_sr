@@ -276,6 +276,8 @@ function hexstr(val : longint;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrDWord(uint32(val) or 1) div 4;
   hexstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -288,6 +290,8 @@ function octstr(val : longint;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrDWord(uint32(val) or 1) div 3;
   octstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -301,6 +305,8 @@ function binstr(val : longint;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrDWord(uint32(val) or 1);
   binstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -314,6 +320,8 @@ function hexstr(val : int64;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrQWord(uint64(val) or 1) div 4;
   hexstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -327,6 +335,8 @@ function octstr(val : int64;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrQWord(uint64(val) or 1) div 3;
   octstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -340,6 +350,8 @@ function binstr(val : int64;cnt : byte) : shortstring;
 var
   i : ObjpasInt;
 begin
+  if cnt=0 then
+    cnt:=1+BsrQWord(uint64(val) or 1);
   binstr[0]:=AnsiChar(cnt);
   for i:=cnt downto 1 do
    begin
@@ -378,17 +390,8 @@ end;
 {$ifndef FPC_HAS_HEXSTR_POINTER_SHORTSTR}
 {$define FPC_HAS_HEXSTR_POINTER_SHORTSTR}
 function hexstr(val : pointer) : shortstring;
-var
-  i : ObjpasInt;
-  v : ptruint;
 begin
-  v:=ptruint(val);
-  hexstr[0]:=chr(sizeof(pointer)*2);
-  for i:=sizeof(pointer)*2 downto 1 do
-   begin
-     hexstr[i]:=hextbl[v and $f];
-     v:=v shr 4;
-   end;
+  result:=HexStr(PtrInt(PtrUint(val)),sizeof(pointer)*2);
 end;
 {$endif FPC_HAS_HEXSTR_POINTER_SHORTSTR}
 
@@ -480,6 +483,9 @@ end;
 
 {$ifndef FPUNONE}
 {$I flt_conv.inc}
+{$ifndef CPU16}
+{$I flt_exact.inc}
+{$endif CPU16}
 {$endif}
 
 {$ifndef FPUNONE}
@@ -1309,6 +1315,13 @@ begin
 end;
 
 
+{$ifndef FPC_HAS_INT_VAL_UINT_SHORTSTR}
+{$define FPC_HAS_INT_VAL_UINT_SHORTSTR}
+{ fpc_Val_UInt_Shortstr callable from the ansistring, widestring and unicodestring variants }
+Function int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize: SizeInt;{$endif VER3_2} Const S: ShortString; out Code: ValSInt): ValUInt; [external name 'FPC_VAL_UINT_SHORTSTR'];
+{$endif FPC_HAS_INT_VAL_UINT_SHORTSTR}
+
+
 {$ifndef CPU64}
 
   Function fpc_val_int64_shortstr(Const S: ShortString; out Code: ValSInt): Int64; [public, alias:'FPC_VAL_INT64_SHORTSTR']; compilerproc;
@@ -1604,6 +1617,18 @@ Function fpc_Val_Real_ShortStr(const s : shortstring; out Code : ValSInt): ValRe
 begin
     fpc_Val_Real_ShortStr := val_real( s, code );
 end;
+
+{$ifndef CPU16}
+Function fpc_Val_Single_ShortStr(const s : shortstring; out Code : ValSInt): Single; [public, alias:'FPC_VAL_SINGLE_SHORTSTR']; compilerproc;
+begin
+    fpc_Val_Single_ShortStr := val_single( s, code );
+end;
+
+Function fpc_Val_Double_ShortStr(const s : shortstring; out Code : ValSInt): Double; [public, alias:'FPC_VAL_DOUBLE_SHORTSTR']; compilerproc;
+begin
+    fpc_Val_Double_ShortStr := val_double( s, code );
+end;
+{$endif CPU16}
 {$endif FPUNONE}
 
 {$ifndef FPC_STR_ENUM_INTERN}
@@ -1784,7 +1809,7 @@ begin
   if power <> 0 then
     power:=i;
   power:=4 - power;
-  { Exponent? }
+  { Exponent? A #0 ends the text, as it ends the number for the integer readers }
   if Code <= len then
     if s[Code] in ['E', 'e'] then
       begin
@@ -1793,6 +1818,7 @@ begin
           exit;
         i:=1;
         case s[Code] of
+          #0: exit;
           '+':
             Inc(Code);
           '-':
@@ -1810,13 +1836,15 @@ begin
                 exit;
               j:=j*10 + (Ord(s[code])-Ord('0'));
               Inc(Code);
-            end
-          else
-            exit;
+            end else
+              if s[Code] = #0 then
+                break
+              else
+                exit;
         power:=power + j*i;
-      end
-    else
-      exit;
+      end else
+        if s[Code] <> #0 then
+          exit;
 
   if power > 0 then
     begin
@@ -1844,6 +1872,39 @@ begin
   Code:=0;
 end;
 {$endif EXCLUDE_COMPLEX_PROCS}
+
+{$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{ The text of a Val() of a UnicodeString or a WideString, for the ShortString
+  readers above: copied one character for one, and a character outside ASCII
+  becomes '?', which no reader accepts. A conversion through a code page could
+  instead turn such a character into a digit, a sign or a space (Windows' best
+  fit maps U+FF11 to '1'). The text must not be longer than 255 characters. }
+procedure int_Val_UnicodeStr_ToShortStr(const s: UnicodeString; out ss: ShortString);
+var
+  i: SizeInt;
+begin
+  ss[0]:=chr(length(s));
+  for i:=1 to length(s) do
+    if ord(s[i])<128 then
+      ss[i]:=chr(ord(s[i]))
+    else
+      ss[i]:='?';
+end;
+
+{$ifndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
+procedure int_Val_WideStr_ToShortStr(const s: WideString; out ss: ShortString);
+var
+  i: SizeInt;
+begin
+  ss[0]:=chr(length(s));
+  for i:=1 to length(s) do
+    if ord(s[i])<128 then
+      ss[i]:=chr(ord(s[i]))
+    else
+      ss[i]:='?';
+end;
+{$endif FPC_WIDESTRING_EQUAL_UNICODESTRING}
+{$endif FPC_HAS_FEATURE_WIDESTRINGS}
 
 
 {$ifndef FPC_HAS_SETSTRING_SHORTSTR}

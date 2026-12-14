@@ -210,6 +210,10 @@ procedure fpc_chararray_Currency(c : Currency;len,fr : SizeInt;out a : array of 
 { Val() support }
 {$ifndef FPUNONE}
 Function fpc_Val_Real_ShortStr(const s : shortstring; out code : ValSInt): ValReal; compilerproc;
+{$ifndef CPU16}
+Function fpc_Val_Single_ShortStr(const s : shortstring; out code : ValSInt): Single; compilerproc;
+Function fpc_Val_Double_ShortStr(const s : shortstring; out code : ValSInt): Double; compilerproc;
+{$endif CPU16}
 {$endif}
 Function fpc_Val_SInt_ShortStr(DestSize: SizeInt; Const S: ShortString; out Code: ValSInt): ValSInt; compilerproc;
 Function fpc_Val_UInt_Shortstr({$ifndef VER3_2}DestSize: SizeInt;{$endif VER3_2} Const S: ShortString; out Code: ValSInt): ValUInt; compilerproc;
@@ -218,6 +222,10 @@ Function fpc_Val_Currency_ShortStr(const s : shortstring; out Code : ValSInt): c
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
 {$ifndef FPUNONE}
 Function fpc_Val_Real_AnsiStr(Const S : RawByteString; out Code : ValSInt): ValReal; compilerproc;
+{$ifndef CPU16}
+Function fpc_Val_Single_AnsiStr(Const S : RawByteString; out Code : ValSInt): Single; compilerproc;
+Function fpc_Val_Double_AnsiStr(Const S : RawByteString; out Code : ValSInt): Double; compilerproc;
+{$endif CPU16}
 {$endif}
 Function fpc_Val_UInt_AnsiStr ({$ifndef VER3_2}DestSize: SizeInt;{$endif VER3_2} Const S : RawByteString; out Code : ValSInt): ValUInt; compilerproc;
 Function fpc_Val_SInt_AnsiStr (DestSize: SizeInt; Const S : RawByteString; out Code : ValSInt): ValSInt; compilerproc;
@@ -229,6 +237,10 @@ function fpc_Val_enum_ansistr(str2ordindex:pointer;const s:RawByteString;out cod
   {$ifndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
   {$ifndef FPUNONE}
   Function fpc_Val_Real_WideStr(Const S : WideString; out Code : ValSInt): ValReal; compilerproc;
+  {$ifndef CPU16}
+  Function fpc_Val_Single_WideStr(Const S : WideString; out Code : ValSInt): Single; compilerproc;
+  Function fpc_Val_Double_WideStr(Const S : WideString; out Code : ValSInt): Double; compilerproc;
+  {$endif CPU16}
   {$endif}
   Function fpc_Val_SInt_WideStr (DestSize: SizeInt; Const S : WideString; out Code : ValSInt): ValSInt; compilerproc;
   Function fpc_Val_UInt_WideStr ({$ifndef VER3_2}DestSize: SizeInt;{$endif VER3_2} Const S : WideString; out Code : ValSInt): ValUInt; compilerproc;
@@ -237,6 +249,10 @@ function fpc_Val_enum_ansistr(str2ordindex:pointer;const s:RawByteString;out cod
   {$endif ndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
   {$ifndef FPUNONE}
   Function fpc_Val_Real_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): ValReal; compilerproc;
+  {$ifndef CPU16}
+  Function fpc_Val_Single_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Single; compilerproc;
+  Function fpc_Val_Double_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Double; compilerproc;
+  {$endif CPU16}
   {$endif}
   Function fpc_Val_SInt_UnicodeStr (DestSize: SizeInt; Const S : UnicodeString; out Code : ValSInt): ValSInt; compilerproc;
   Function fpc_Val_UInt_UnicodeStr ({$ifndef VER3_2}DestSize: SizeInt;{$endif VER3_2} Const S : UnicodeString; out Code : ValSInt): ValUInt; compilerproc;
@@ -322,6 +338,7 @@ Procedure fpc_AnsiStr_RangeCheck(p : Pointer; index : SizeInt); compilerproc;
 Procedure fpc_AnsiStr_ZeroBased_RangeCheck(p : Pointer; index : SizeInt); compilerproc;
 
 Procedure fpc_AnsiStr_SetLength (Var S : RawByteString; l : SizeInt;cp : TSystemCodePage); compilerproc;
+Procedure fpc_AnsiStr_Check_CodePage (Var S : RawByteString; cp : TSystemCodePage); compilerproc; {$if FPC_FULLVERSION>30202}inline;{$ifend}
 Function  fpc_ansistr_Copy (Const S : RawByteString; Index,Size : SizeInt): RawByteString;compilerproc:fpc_in_copy_x;
 Procedure fpc_ansistr_insert (const Source : RawByteString; var S : RawByteString; Index : SizeInt); compilerproc:fpc_in_insert_x_y_z; rtlproc;
 Procedure fpc_ansistr_delete (var S : RawByteString; Index,Size: SizeInt); compilerproc:fpc_in_delete_x_y_z; rtlproc;
@@ -650,10 +667,10 @@ procedure fpc_rol_assign_int64(var AValue : int64;const Dist : Byte);compilerpro
 procedure fpc_rol_assign_qword(var AValue : QWord;const Dist : Byte);compilerproc;
 {$endif FPC_HAS_INTERNAL_ROX_ASSIGN_QWORD}
 
-function fpc_popcnt_byte(AValue : Byte): Byte;compilerproc;
-function fpc_popcnt_word(AValue : Word): Word;compilerproc;
-function fpc_popcnt_dword(AValue : DWord): DWord;compilerproc;
-function fpc_popcnt_qword(AValue : QWord): QWord;compilerproc;
+function fpc_popcnt_byte(AValue : Byte): {$ifdef VER3_2}Byte{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};compilerproc;
+function fpc_popcnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};compilerproc;
+function fpc_popcnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}{$ifdef CPUINT64}DWord{$else}AluUInt{$endif}{$endif};compilerproc;
+function fpc_popcnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}AluUint{$endif};compilerproc;
 
 {$if not defined(VER3_2) and not defined(CPUJVM)}
 function fpc_atomic_inc_8(var Target: shortint): shortint;compilerproc;
@@ -708,6 +725,10 @@ function fpc_do_as(aclass : tclass;aobject : tobject): tobject; compilerproc;
 procedure fpc_intf_decr_ref(var i: pointer); compilerproc;
 procedure fpc_intf_incr_ref(i: pointer); compilerproc;
 procedure fpc_intf_assign(var D: pointer; const S: pointer); compilerproc;
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+procedure fpc_weak_intf_assign(var D: pointer; const S: pointer); compilerproc;
+procedure fpc_weak_intf_finalize(var D: pointer; Count: SizeInt); compilerproc;
+{$endif FPC_HAS_FEATURE_MONITOR}
 //procedure fpc_intf_assign_by_iid(var D: pointer; const S: pointer; const iid: TGUID); compilerproc;
 function fpc_intf_is(const S: pointer; const iid: TGUID): Boolean; compilerproc;
 function fpc_intf_is_class(const S: pointer; const aclass: tclass): Boolean; compilerproc;

@@ -49,7 +49,9 @@ interface
         procedure fields_write_rtti_data(tcb: ttai_typedconstbuilder; def: tabstractrecorddef; rt: trttitype);
         procedure methods_write_rtti(st:tsymtable;rt:trttitype;visibilities:tvisibilities;allow_hidden:boolean);
         procedure write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol);
+        procedure prop_params_write_rtti(sym:tpropertysym;rt:trttitype);
         procedure published_write_rtti(def : tobjectdef;rt:trttitype);
+        procedure record_extended_write_rtti(def:trecorddef;rt:trttitype);
         procedure properties_write_rtti_data(tcb:ttai_typedconstbuilder;propnamelist:TFPHashObjectList;st:tsymtable;extended_rtti:boolean;visibilities:tvisibilities);
         procedure write_extended_method_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;packrecords:longint);
         procedure write_extended_field_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;packrecords:longint);
@@ -94,7 +96,7 @@ implementation
     uses
        cutils,
        globals,verbose,systems,
-       node,ncal,ncon,
+       node,ncal,ncon,nld,
        fmodule, procinfo,
        symtable,symutil,
        aasmtai,aasmdata,
@@ -338,6 +340,12 @@ implementation
                         tcb.emit_procdef_const(def);
                         maybe_add_comment(tcb,#9'Attribute table');
                         write_attribute_data(tcb,def.rtti_attribute_list);
+                      end
+                    else
+                      begin
+                        { an interface's method }
+                        maybe_add_comment(tcb,#9'Attribute table');
+                        write_attribute_data(tcb,def.rtti_attribute_list);
                       end;
 
                     for k:=0 to def.paras.count-1 do
@@ -569,6 +577,9 @@ implementation
         maybe_add_comment(tcb,#9'locs');
         write_paralocs(tcb,@para.paraloc[callerside]);
 
+        maybe_add_comment(tcb,#9'attribute table');
+        write_attribute_data(tcb,para.rtti_attribute_list);
+
         tcb.end_anonymous_record;
         maybe_add_comment(tcb,'RTTI: end param '+para.prettyname);
       end;
@@ -747,7 +758,8 @@ implementation
                  is_normal_fieldvarsym(sym) and
                  (
                   ((rt=fullrtti) and (sym.visibility<>vis_hidden)) or
-                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable)
+                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable and
+                   not tfieldvarsym(sym).is_unsafe_ref)
                  ) and
                  not is_objc_class_or_protocol(tfieldvarsym(sym).vardef)
                ) or ((rt=fullrtti) and symref_to_field_hidden_path(sym))
@@ -771,7 +783,14 @@ implementation
           begin
             sym:=tsym(fields[i]);
             maybe_add_comment(tcb,'RTTI begin field '+tostr(i)+': '+sym.prettyname);
-            write_rtti_reference(tcb,reftarget(sym).vardef,rt);
+            { a [Weak] reference holds a control block pointer, managed as
+              System.TWeakInterfaceRef }
+            if (rt=initrtti) and
+               (sym.typ=fieldvarsym) and
+               tfieldvarsym(sym).is_weak_ref then
+              write_rtti_reference(tcb,search_system_type('TWEAKINTERFACEREF').typedef,rt)
+            else
+              write_rtti_reference(tcb,reftarget(sym).vardef,rt);
             tcb.emit_ord_const(symoffset(sym),sizeuinttype);
             maybe_add_comment(tcb,'RTTI end field '+tostr(i)+': '+sym.prettyname);
           end;
@@ -791,7 +810,8 @@ implementation
             if is_normal_fieldvarsym(sym) and
                (
                 (rt=fullrtti) or
-                tfieldvarsym(sym).vardef.needs_inittable
+                (tfieldvarsym(sym).vardef.needs_inittable and
+                 not tfieldvarsym(sym).is_unsafe_ref)
                ) then
               write_rtti(tfieldvarsym(sym).vardef,rt)
             else if (rt=fullrtti) and
@@ -951,9 +971,27 @@ implementation
       end;
 
 
+    procedure TRTTIWriter.prop_params_write_rtti(sym:tpropertysym;rt:trttitype);
+      var
+        i : longint;
+        para : tparavarsym;
+      begin
+        if not assigned(sym.parast) then
+          exit;
+        for i:=0 to sym.parast.SymList.Count-1 do
+          begin
+            para:=tparavarsym(sym.parast.SymList[i]);
+            if is_open_array(para.vardef) or is_array_of_const(para.vardef) then
+              write_rtti(tarraydef(para.vardef).elementdef,rt)
+            else if para.vardef<>cformaltype then
+              write_rtti(para.vardef,rt);
+          end;
+      end;
+
+
     procedure TRTTIWriter.published_write_rtti(def : tobjectdef;rt:trttitype);
       var
-        i   : longint;
+        i : longint;
         st : tsymtable;
         sym : tsym;
       begin
@@ -965,13 +1003,56 @@ implementation
               begin
                 case tsym(sym).typ of
                   propertysym:
-                    write_rtti(tpropertysym(sym).propdef,rt);
+                    begin
+                      write_rtti(tpropertysym(sym).propdef,rt);
+                      { the extended data of an indexed property refers to the
+                        types of its index parameters }
+                      if (def.objecttype in [odt_class,odt_helper]) and
+                         def.is_visible_for_rtti(ro_properties,sym.visibility) then
+                        prop_params_write_rtti(tpropertysym(sym),rt);
+                    end;
                   fieldvarsym:
                     write_rtti(tfieldvarsym(sym).vardef,rt);
                   else
                     ;
                 end;
               end;
+          end;
+      end;
+
+
+    procedure TRTTIWriter.record_extended_write_rtti(def:trecorddef;rt:trttitype);
+      var
+        i,j : longint;
+        sym : tsym;
+        pdef : tprocdef;
+      begin
+        { the types the extended method and property tables of a record refer to }
+        for i:=0 to def.symtable.SymList.Count-1 do
+          begin
+            sym:=tsym(def.symtable.SymList[i]);
+            case sym.typ of
+              propertysym:
+                if def.is_visible_for_rtti(ro_properties,sym.visibility) then
+                  begin
+                    write_rtti(tpropertysym(sym).propdef,rt);
+                    prop_params_write_rtti(tpropertysym(sym),rt);
+                  end;
+              procsym:
+                for j:=0 to tprocsym(sym).procdeflist.Count-1 do
+                  begin
+                    pdef:=tprocdef(tprocsym(sym).procdeflist[j]);
+                    if not pdef.is_generic and
+                       def.is_visible_for_rtti(ro_methods,pdef.visibility) then
+                      begin
+                        if not is_void(pdef.returndef) then
+                          write_rtti(pdef.returndef,rt);
+                        params_write_rtti(pdef,rt,true);
+                      end;
+                  end;
+              else
+                ;
+            end;
           end;
       end;
 
@@ -1375,13 +1456,23 @@ implementation
           tcb.next_field_name:='typ_union_rec';
           tcb.begin_anonymous_record(internaltypeprefixName[itp_rtti_enum_size_start_rec2]+def.unique_id_str,defaultpacking,reqalign,
             targetinfos[target_info.system]^.alignment.recordalignmin);
+          { a negative value makes the ordinal type signed, as for a subrange }
           case longint(def.size) of
             1 :
-              tcb.emit_ord_const(otUByte,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSByte,u8inttype)
+              else
+                tcb.emit_ord_const(otUByte,u8inttype);
             2 :
-              tcb.emit_ord_const(otUWord,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSWord,u8inttype)
+              else
+                tcb.emit_ord_const(otUWord,u8inttype);
             4 :
-              tcb.emit_ord_const(otULong,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSLong,u8inttype)
+              else
+                tcb.emit_ord_const(otULong,u8inttype);
           end;
           { we need to align by Tconstptruint here to satisfy the alignment
             rules set by records: in the typinfo unit we overlay a TTypeData
@@ -1599,6 +1690,8 @@ implementation
              targetinfos[target_info.system]^.alignment.recordalignmin);
            tcb.emit_ord_const(def.size,sizesinttype);
            write_rtti_reference(tcb,def.elementdef,rt);
+           { element corresponding to bit 0 of the set }
+           tcb.emit_ord_const(def.setbase,sizesinttype);
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
@@ -2172,7 +2265,10 @@ implementation
            end;
 
            { generate the name }
-           tcb.emit_shortstring_const(def.objrealname^);
+           if def.objecttype=odt_class then
+             tcb.emit_shortstring_const(def.RttiName)
+           else
+             tcb.emit_shortstring_const(def.objrealname^);
 
            tcb.begin_anonymous_record('',defaultpacking,reqalign,
              targetinfos[target_info.system]^.alignment.recordalignmin);
@@ -2285,6 +2381,10 @@ implementation
                     tconstnode(attr.paras[i]).emit_data(argtcb);
                   setconstn:
                     tsetconstnode(attr.paras[i]).emit_data(argtcb);
+                  typen:
+                    { TypeInfo of a type, or a class: a reference to the
+                      type's RTTI, as every type reference here is }
+                    argtcb.emit_tai(Tai_const.Create_sym(get_rtti_label(ttypenode(attr.paras[i]).typedef,fullrtti,true)),voidpointertype);
                   else
                     internalerror(2019070803);
                 end;
@@ -2632,11 +2732,18 @@ implementation
                   write_rtti(def, initrtti);
                 end;
               fields_write_rtti(trecorddef(def).symtable,rt);
+              { a bitpacked record's type information has no extended tables }
+              if (rt=fullrtti) and not trecorddef(def).is_packed then
+                record_extended_write_rtti(trecorddef(def),rt);
             end;
           objectdef :
             begin
               if assigned(tobjectdef(def).childof) then
                 write_rtti(tobjectdef(def).childof,rt);
+              { a helper's type information refers to the type it extends }
+              if (rt=fullrtti) and is_objectpascal_helper(def) and
+                 assigned(tobjectdef(def).extendeddef) then
+                write_rtti(tobjectdef(def).extendeddef,rt);
               if (rt=initrtti) or (tobjectdef(def).objecttype=odt_object) then
                 fields_write_rtti(tobjectdef(def).symtable,rt)
               else
@@ -2661,7 +2768,12 @@ implementation
             if not is_objc_class_or_protocol(tabstractpointerdef(def).pointeddef) then
               write_rtti(tabstractpointerdef(def).pointeddef,rt);
           procvardef:
-            params_write_rtti(tabstractprocdef(def),rt,false);
+            begin
+              { the type information refers to the result type as well }
+              if not is_void(tprocvardef(def).returndef) then
+                write_rtti(tprocvardef(def).returndef,rt);
+              params_write_rtti(tabstractprocdef(def),rt,false);
+            end;
           else
             ;
         end;
@@ -2706,6 +2818,11 @@ implementation
         rttidef: tdef;
         s: TIDString;
       begin
+        { a distinct alias of a class or interface uses its original's type
+          information (tobjectdef.rtti_mangledname) }
+        while (def.typ=objectdef) and tobjectdef(def).is_unique_objpasdef do
+          def:=tobjectdef(def).childof;
+
         { Source-only floating aliases share a table with their target type,
           just as their RTTI references share its label. }
         if (df_source_extended in def.defoptions) and assigned(def.typesym) then

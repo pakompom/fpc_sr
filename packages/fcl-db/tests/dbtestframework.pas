@@ -8,7 +8,7 @@ program dbtestframework;
 
 uses
 {$ifdef unix}
-  cwstring,
+  cwstring, clocale,
 {$endif}
   SysUtils,
   fpcunit,  testreport, testregistry,
@@ -27,17 +27,36 @@ uses
 // Units which contain the tests
   tcsdfdata,
   TestBasics,
+  TestLocalDatasets,
   TestDBBasics,
   TestFieldTypes,
   TestDatasources,
   TestBufDatasetStreams,
   TestSQLDB,
+  TestSpecificTSQLite3Connection,
   TestSpecificTBufDataset,
+  TestNestedDataSet,
   TestSpecificTDBF,
   TestSpecificTMemDataset,
   TestDBExport,
   tccsvdataset,
   testsqlscript,
+  testdddiff,
+  testddutils,
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  testddmigrate,
+  testddpq,
+  jsonparser,
+  testddsqlite,
+  testddfb,
+  testddmssql,
+  testddoracle,
+  testddmysql,
+  testddtranslate,
+  testddcrossengine,
   consoletestrunner;
 
 Procedure LegacyOutput;

@@ -60,6 +60,13 @@ interface
       class procedure append_struct_initfinis(u: tmodule; initfini: tstructinifinipotype; var stat: tstatementnode); virtual;
      public
       class procedure procdef_block_add_implicit_initialize_nodes(pd: tprocdef; var stat: tstatementnode);
+      { returns whether the result of pd is a code-paged ansistring passed in a hidden parameter }
+      class function funcret_has_codepage(pd: tabstractprocdef): boolean;
+      { returns whether the result of pd, with the body body before the first pass, has to be released
+        when it holds a string of another code page: body uses the result other than by assigning it }
+      class function funcret_needs_codepage_check(pd: tprocdef; body: tnode): boolean;
+      { returns the release of the result resnode of pd if it holds a string of another code page }
+      class function funcret_codepage_check_node(pd: tabstractprocdef; resnode: tnode): tnode;
       class procedure procdef_block_add_implicit_finalize_nodes(pd: tprocdef; var stat: tstatementnode);
       { returns true if the unit requires an initialisation section (e.g.,
         to force class constructors for the JVM target to initialise global
@@ -163,7 +170,7 @@ implementation
 
     uses
       verbose,version,globals,cutils,constexp,compinnr,
-      systems,procinfo,pparautl,
+      systems,procinfo,pparautl,paramgr,
       aasmtai,aasmcnst,
       symbase,symtable,defutil,
       nadd,ncal,ncnv,ncon,nflw,ninl,nld,nmem,nutils,
@@ -302,6 +309,17 @@ implementation
         begin
           if not assigned(p.resultdef) then
             typecheckpass(p);
+          { a [Weak] reference is forgotten, not released }
+          if is_weak_ref_node(p) then
+            begin
+              result:=ccallnode.createintern('fpc_weak_intf_assign',
+                 ccallparanode.create(
+                   cnilnode.create,
+                 ccallparanode.create(
+                   ctypeconvnode.create_internal(p,voidpointertype),
+                   nil)));
+              exit;
+            end;
           { 'decr_ref' suffix is somewhat misleading, all these helpers
             set the passed pointer to nil now }
           if is_ansistring(p.resultdef) then
@@ -395,7 +413,8 @@ implementation
            not(vo_is_default_var in tabstractvarsym(p).varoptions) or
            (tabstractvarsym(p).varspez<>vs_const)
          ) and
-         is_managed_type(tlocalvarsym(p).vardef) then
+         is_managed_type(tlocalvarsym(p).vardef) and
+         not tlocalvarsym(p).is_unsafe_ref then
         sym_maybe_finalize(tstatementnode(arg^),tsym(p));
     end;
 
@@ -423,6 +442,7 @@ implementation
                not(vo_is_funcret in tstaticvarsym(p).varoptions) and
                not(vo_is_external in tstaticvarsym(p).varoptions) and
                is_managed_type(tstaticvarsym(p).vardef) and
+               not tstaticvarsym(p).is_unsafe_ref and
                not (
                    assigned(tstaticvarsym(p).fieldvarsym) and
                    assigned(tstaticvarsym(p).fieldvarsym.owner.defowner) and
@@ -501,6 +521,105 @@ implementation
         end;
       structlist.free;
       structlist := nil;
+    end;
+
+
+  type
+    tfuncretuse = record
+      ressym: tsym;
+      used: boolean;
+    end;
+    pfuncretuse = ^tfuncretuse;
+
+
+  function funcret_use_scan(var n: tnode; arg: pointer): foreachnoderesult; forward;
+
+
+  { Sets used in arg^ when n uses the function result other than as the destination of an assignment
+    or as the result of a call to a routine that releases a result of another code page. }
+  function funcret_used_not_assigned(var n: tnode; arg: pointer): foreachnoderesult;
+    begin
+      result:=fen_false;
+      case n.nodetype of
+        asmn:
+          begin
+            pfuncretuse(arg)^.used:=true;
+            result:=fen_norecurse_true;
+          end;
+        loadn:
+          if (tloadnode(n).symtableentry=pfuncretuse(arg)^.ressym) and
+             not(nf_is_funcret in n.flags) then
+            begin
+              pfuncretuse(arg)^.used:=true;
+              result:=fen_norecurse_true;
+            end;
+        calln:
+          if assigned(tcallnode(n).funcretnode) and
+             (tcallnode(n).funcretnode.nodetype=loadn) and
+             (tloadnode(tcallnode(n).funcretnode).symtableentry=pfuncretuse(arg)^.ressym) and
+             is_ansistring(tcallnode(n).procdefinition.returndef) and
+             not tnodeutils.funcret_has_codepage(tcallnode(n).procdefinition) and
+             not(po_compilerproc in tcallnode(n).procdefinition.procoptions) then
+            begin
+              pfuncretuse(arg)^.used:=true;
+              result:=fen_norecurse_true;
+            end;
+        assignn:
+          if (actualtargetnode(@tassignmentnode(n).left)^.nodetype=loadn) and
+             (tloadnode(actualtargetnode(@tassignmentnode(n).left)^).symtableentry=pfuncretuse(arg)^.ressym) then
+            begin
+              foreachnodestatic(tassignmentnode(n).right,@funcret_use_scan,arg);
+              result:=fen_norecurse_false;
+            end;
+        else
+          ;
+      end;
+    end;
+
+
+  { Calls funcret_used_not_assigned. }
+  function funcret_use_scan(var n: tnode; arg: pointer): foreachnoderesult;
+    begin
+      result:=funcret_used_not_assigned(n,arg);
+    end;
+
+
+  class function tnodeutils.funcret_has_codepage(pd: tabstractprocdef): boolean;
+    begin
+      result:=paramanager.ret_in_param(pd.returndef,pd) and
+              is_ansistring(pd.returndef) and
+              not is_rawbytestring(pd.returndef) and
+              not(po_compilerproc in pd.procoptions);
+    end;
+
+
+  class function tnodeutils.funcret_needs_codepage_check(pd: tprocdef; body: tnode): boolean;
+    var
+      use: tfuncretuse;
+    begin
+      result:=false;
+      { a pure assembler routine gets no check of the code page: the check
+        would overwrite the registers its parameters arrive in, and its call,
+        where the code pages differ, needs a stack frame the routine may not
+        have }
+      if not funcret_has_codepage(pd) or
+         not assigned(pd.funcretsym) or
+         (po_assembler in pd.procoptions) then
+        exit;
+      use.ressym:=pd.funcretsym;
+      use.used:=not assigned(body) or
+                tabstractnormalvarsym(pd.funcretsym).inparentfpstruct;
+      if not use.used then
+        foreachnodestatic(body,@funcret_use_scan,@use);
+      result:=use.used;
+    end;
+
+
+  class function tnodeutils.funcret_codepage_check_node(pd: tabstractprocdef; resnode: tnode): tnode;
+    begin
+      result:=ccallnode.createintern('fpc_ansistr_check_codepage',
+        ccallparanode.create(cordconstnode.create(getparaencoding(pd.returndef),u16inttype,true),
+        ccallparanode.create(resnode,nil)));
     end;
 
 
@@ -1487,6 +1606,7 @@ implementation
       s: string;
       item: TTCInitItem;
       tcb: ttai_typedconstbuilder;
+      basedef,
       rawdatadef: tdef;
     begin
       item:=TTCInitItem(list.First);
@@ -1501,11 +1621,18 @@ implementation
         if (item.sym.refs>0) or (item.sym.owner.symtabletype=globalsymtable) then
           begin
             { address to initialize }
+            if assigned(item.baselabel) then
+              basedef:=item.basedef
+            else
+              basedef:=tstaticvarsym(item.sym).vardef;
             tcb.queue_init(voidpointertype);
-            rawdatadef:=carraydef.getreusable(cansichartype,tstaticvarsym(item.sym).vardef.size);
+            rawdatadef:=carraydef.getreusable(cansichartype,basedef.size);
             tcb.queue_vecn(rawdatadef,item.offset);
-            tcb.queue_typeconvn(cpointerdef.getreusable(tstaticvarsym(item.sym).vardef),cpointerdef.getreusable(rawdatadef));
-            tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
+            tcb.queue_typeconvn(cpointerdef.getreusable(basedef),cpointerdef.getreusable(rawdatadef));
+            if assigned(item.baselabel) then
+              tcb.queue_emit_asmsym(item.baselabel,basedef)
+            else
+              tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
             { value with which to initialize }
             if item.dataoffset=0 then
               tcb.emit_tai(Tai_const.Create_sym(item.datalabel),item.datadef)

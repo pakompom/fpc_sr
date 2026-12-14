@@ -133,20 +133,20 @@ unit optutils;
 
     function PrintNodeDFA(var n: tnode; arg: pointer): foreachnoderesult;
       begin
-        if assigned(n.optinfo) and ((n.optinfo^.life<>nil) or (n.optinfo^.use<>nil) or (n.optinfo^.def<>nil)) then
+        if assigned(n.optinfo) and (not n.optinfo^.life.IsEmpty or not n.optinfo^.use.IsEmpty or not n.optinfo^.def.IsEmpty) then
           begin
             write(text(arg^),nodetype2str[n.nodetype],'(',n.fileinfo.line,',',n.fileinfo.column,') Life: ');
-            PrintDynSet(text(arg^),n.optinfo^.life);
+            n.optinfo^.life.Print(text(arg^));
             write(text(arg^),' Def: ');
-            PrintDynSet(text(arg^),n.optinfo^.def);
+            n.optinfo^.def.Print(text(arg^));
             write(text(arg^),' Use: ');
-            PrintDynSet(text(arg^),n.optinfo^.use);
+            n.optinfo^.use.Print(text(arg^));
             if assigned(n.successor) then
               write(text(arg^),' Successor: ',nodetype2str[n.successor.nodetype],'(',n.successor.fileinfo.line,',',n.successor.fileinfo.column,')')
             else
               write(text(arg^),' Successor: nil');
             write(text(arg^),' DefSum: ');
-            PrintDynSet(text(arg^),n.optinfo^.defsum);
+            n.optinfo^.defsum.Print(text(arg^));
             writeln(text(arg^));
           end;
         result:=fen_false;
@@ -274,11 +274,13 @@ unit optutils;
               end;
             forn:
               begin
-                BreakContinueStack.Push(succ,p);
                 result:=p;
-                { the successor of the last node of the for body is the dummy loop iteration node
-                  it allows the dfa to inject needed life information into the loop }
+                { the successor of the last node of the for body and of continue statements is the
+                  dummy loop iteration node, it allows the dfa to inject needed life information into
+                  the loop }
+                tfornode(p).loopiteration.free;
                 tfornode(p).loopiteration:=cnothingnode.create;
+                BreakContinueStack.Push(succ,tfornode(p).loopiteration);
 
                 DoSet(tfornode(p).t2,tfornode(p).loopiteration);
                 p.successor:=succ;
@@ -296,10 +298,26 @@ unit optutils;
               end;
             whilerepeatn:
               begin
-                BreakContinueStack.Push(succ,p);
                 result:=p;
-                { the successor of the last node of the while/repeat body is the while node itself }
-                DoSet(twhilerepeatnode(p).right,p);
+                twhilerepeatnode(p).loopiteration.free;
+                twhilerepeatnode(p).loopiteration:=nil;
+                if lnf_testatbegin in twhilerepeatnode(p).loopflags then
+                  begin
+                    { the condition of a while loop is evaluated at the while node, so the
+                      successor of the last node of the body and of continue statements is the
+                      while node itself }
+                    BreakContinueStack.Push(succ,p);
+                    DoSet(twhilerepeatnode(p).right,p);
+                  end
+                else
+                  begin
+                    { the condition of a repeat loop is evaluated after the body, this is represented
+                      by the dummy loop iteration node: it is the successor of the last node of the body
+                      and of continue statements, the repeat node itself represents the start of the body }
+                    twhilerepeatnode(p).loopiteration:=cnothingnode.create;
+                    BreakContinueStack.Push(succ,twhilerepeatnode(p).loopiteration);
+                    DoSet(twhilerepeatnode(p).right,twhilerepeatnode(p).loopiteration);
+                  end;
 
                 p.successor:=succ;
 
@@ -403,12 +421,12 @@ unit optutils;
       begin
         if assigned(n.optinfo) then
           begin
-            DynSetIncludeSet(defsum^,n.optinfo^.def);
+            defsum^.IncludeSet(n.optinfo^.def);
             { for nodes itself do not necessarily expose the definition of the counter as
               the counter might be undefined after the for loop, so include here the counter
               explicitly }
             if (n.nodetype=forn) and assigned(tfornode(n).left.optinfo) then
-              DynSetInclude(defsum^,tfornode(n).left.optinfo^.index);
+              defsum^.Include(tfornode(n).left.optinfo^.index);
           end;
         Result:=fen_false;
       end;
@@ -420,7 +438,7 @@ unit optutils;
       begin
         p.allocoptinfo;
         defsum:=@p.optinfo^.defsum;
-        if not assigned(defsum^) then
+        if defsum^.IsEmpty then
             foreachnodestatic(pm_postprocess,p,@adddef,defsum);
       end;
 
@@ -476,7 +494,7 @@ unit optutils;
         usesum : PDFASet absolute arg;
       begin
         if assigned(n.optinfo) then
-          DynSetIncludeSet(usesum^,n.optinfo^.use);
+          usesum^.IncludeSet(n.optinfo^.use);
         Result:=fen_false;
       end;
 
@@ -487,7 +505,7 @@ unit optutils;
       begin
         p.allocoptinfo;
         usesum:=@p.optinfo^.usesum;
-        if not assigned(usesum^) then
+        if usesum^.IsEmpty then
             foreachnodestatic(pm_postprocess,p,@adduse,usesum);
       end;
 
@@ -495,7 +513,7 @@ unit optutils;
     function has_life_info(n : tnode) : boolean;
       begin
         result:=assigned(n) and assigned(n.optinfo) and
-          assigned(n.optinfo^.life);
+          not n.optinfo^.life.IsEmpty;
       end;
 
 end.

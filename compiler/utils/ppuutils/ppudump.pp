@@ -1729,7 +1729,9 @@ const
          (mask:pi_no_framepointer_needed;
          str:' set if no frame pointer is needed, the rules when this applies is target specific'),
          (mask:pi_normalized;
-         str:'  has been normalized so no expressions contain block nodes ')
+         str:'  has been normalized so no expressions contain block nodes '),
+         (mask:pi_saves_asm_regs;
+         str:' pure assembler procedure whose used registers the compiler saves')
   );
 var
   procinfooptions : tprocinfoflags;
@@ -1881,6 +1883,8 @@ begin
         begin
           readnodetree;
         end;
+      writeln([space,'** Custom Attribute ',attr,' Constructor Call **']);
+      readnodetree;
       delete(space,1,4);
     end;
   delete(space,1,4);
@@ -2407,7 +2411,8 @@ const
         'Assemble on target OS', {cs_assemble_on_target}
         'Use a memory model to support >2GB static data on 64 Bit target', {cs_large}
         'Generate UF2 binary', {cs_generate_uf2}
-        'Link using ld.lld GNU compatible LLVM linker' {cs_link_lld}
+        'Link using ld.lld GNU compatible LLVM linker', {cs_link_lld}
+        'Skip shebang line in main source file' {cs_skip_shebang}
        );
     localswitchname : array[tlocalswitch] of string[50] =
        { Switches which can be changed locally }

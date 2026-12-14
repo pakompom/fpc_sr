@@ -26,6 +26,8 @@ Var
   ExceptObjectStack : PExceptObject;
   ExceptTryLevel    : ObjpasInt;
 
+{$i excreserve.inc}
+
 {$ifdef FPC_USE_PSABIEH}
 {$i psabieh.inc}
 {$endif}
@@ -92,7 +94,8 @@ var
   _ExceptObjectStack : ^PExceptObject;
   framebufsize,
   framecount  : PtrInt;
-  frames      : PCodePointer;
+  frames,
+  newframes   : PCodePointer;
   prev_frame,
   curr_frame  : Pointer;
   curr_addr   : CodePointer;
@@ -101,7 +104,7 @@ begin
   writeln ('In PushExceptObject');
 {$endif}
   _ExceptObjectStack:=@ExceptObjectStack;
-  NewObj:=AllocMem(sizeof(TExceptObject));
+  NewObj:=AllocExceptEntry(AnAddr,AFrame);
   NewObj^.Next:=_ExceptObjectStack^;
   _ExceptObjectStack^:=NewObj;
 
@@ -129,8 +132,11 @@ begin
             break;
           if (framecount>=framebufsize) then
             begin
+              newframes:=GrowExceptFrames(frames,framecount,framebufsize+16);
+              if newframes=nil then
+                break;
+              frames:=newframes;
               inc(framebufsize,16);
-              reallocmem(frames,framebufsize*sizeof(codepointer));
             end;
           frames[framecount]:=curr_addr;
           inc(framecount);
@@ -144,28 +150,31 @@ end;
 var
   UnhandledExceptionFreeing : Boolean;
 
-{ Remove the top entry of the exception object stack and free its frames, the
-  entry itself if aDisposeEntry is true, and the exception object unless it was
-  acquired. Does nothing when called again while freeing. }
+{ Remove all entries of the exception object stack and free their frames, the
+  entries themselves if aDisposeEntry is true, and the exception objects that
+  were not acquired. Does nothing when called again while freeing. }
 procedure FreeUnhandledException(aDisposeEntry : Boolean);
 var
   lEntry : PExceptObject;
   lObj : TObject;
 begin
-  lEntry:=ExceptObjectStack;
-  if (lEntry=nil) or UnhandledExceptionFreeing then
+  if UnhandledExceptionFreeing then
     exit;
   UnhandledExceptionFreeing:=True;
-  if lEntry^.refcount=0 then
-    lObj:=lEntry^.FObject
-  else
-    lObj:=nil;
-  ExceptObjectStack:=lEntry^.next;
-  if assigned(lEntry^.frames) then
-    freemem(lEntry^.frames);
-  if aDisposeEntry then
-    dispose(lEntry);
-  lObj.Free;
+  while ExceptObjectStack<>nil do
+    begin
+      lEntry:=ExceptObjectStack;
+      if lEntry^.refcount=0 then
+        lObj:=lEntry^.FObject
+      else
+        lObj:=nil;
+      ExceptObjectStack:=lEntry^.next;
+      if assigned(lEntry^.frames) then
+        freemem(lEntry^.frames);
+      if aDisposeEntry then
+        ReleaseExceptEntry(lEntry);
+      lObj.Free;
+    end;
 end;
 
 
@@ -187,6 +196,90 @@ begin
     Halt(errorcode);
 end;
 
+{$if not defined(FPC_SYSTEM_HAS_RAISEEXCEPTION) or not defined(FPC_SYSTEM_HAS_RERAISE)}
+{ Return true if aFrame is found in the exception frame chain starting at aStart,
+  or is nil }
+function ExceptFrameInChain(aFrame, aStart : PExceptAddr) : Boolean;
+begin
+  while (aStart<>nil) and (aStart<>aFrame) do
+    aStart:=aStart^.Next;
+  Result:=aStart=aFrame;
+end;
+
+
+{ Destroy an exception object released while another exception is raised. An
+  exception out of its destructor, and out of that one's, goes no further.
+  While a destructor runs, an emptied entry is on top of the stack, so
+  RaiseList shows no exception there. }
+procedure FreeReleasedException(obj : TObject);
+var
+  o : TObject;
+  lEmpty : TExceptObject;
+  lPrev : PExceptObject;
+begin
+  while assigned(obj) do
+    begin
+      o:=obj;
+      obj:=nil;
+      FillChar(lEmpty,SizeOf(lEmpty),0);
+      lEmpty.Next:=ExceptObjectStack;
+      ExceptObjectStack:=@lEmpty;
+      try
+        o.Free;
+      except
+        obj:=TObject(AcquireExceptionObject);
+      end;
+      if ExceptObjectStack=@lEmpty then
+        ExceptObjectStack:=lEmpty.Next
+      else
+        begin
+          lPrev:=ExceptObjectStack;
+          while assigned(lPrev) and (lPrev^.Next<>@lEmpty) do
+            lPrev:=lPrev^.Next;
+          if assigned(lPrev) then
+            lPrev^.Next:=lEmpty.Next;
+        end;
+    end;
+end;
+
+
+{ Mark the top entry of the exception object stack as unwinding to aTarget, and
+  remove the entries below it whose unwinding stops when the top one reaches
+  aTarget, freeing their frames and the exception objects that were not
+  acquired. }
+procedure ReleaseAbandonedExceptions(aTarget : PExceptAddr);
+var
+  lTop, lPrev, lEntry : PExceptObject;
+  lObj : TObject;
+begin
+  lTop:=ExceptObjectStack;
+  if lTop=nil then
+    exit;
+  lTop^.UnwindFrame:=aTarget^.Next;
+  lPrev:=lTop;
+  lEntry:=lTop^.Next;
+  while lEntry<>nil do
+    begin
+      if ExceptFrameInChain(lEntry^.UnwindFrame,aTarget^.Next) then
+        lPrev:=lEntry
+      else
+        begin
+          lPrev^.Next:=lEntry^.Next;
+          if (lEntry^.refcount=0) and (lEntry^.FObject<>lTop^.FObject) then
+            lObj:=lEntry^.FObject
+          else
+            lObj:=nil;
+          if assigned(lEntry^.frames) then
+            freemem(lEntry^.frames);
+          ReleaseExceptEntry(lEntry);
+          FreeReleasedException(lObj);
+        end;
+      lEntry:=lPrev^.Next;
+    end;
+end;
+{$endif}
+
+
 {$ifndef FPC_SYSTEM_HAS_RAISEEXCEPTION}
 procedure fpc_RaiseException (Obj : TObject; AnAddr : CodePointer; AFrame : Pointer);[Public, Alias : 'FPC_RAISEEXCEPTION']; compilerproc;
 var
@@ -206,6 +299,7 @@ begin
   _ExceptAddrstack:=ExceptAddrStack;
   If _ExceptAddrStack=Nil then
     DoUnhandledException;
+  ReleaseAbandonedExceptions(_ExceptAddrStack);
   _ExceptObjectStack:=ExceptObjectStack;
   if (RaiseProc <> nil) and (_ExceptObjectStack <> nil) then
     with _ExceptObjectStack^ do
@@ -262,7 +356,7 @@ begin
        ExceptObjectStack:=hp^.next;
        if assigned(hp^.frames) then
          freemem(hp^.frames);
-       dispose(hp);
+       ReleaseExceptEntry(hp);
        erroraddr:=nil;
     end;
 end;
@@ -297,7 +391,7 @@ begin
       _ExceptObjectStack^.next:=hp^.next;
       if assigned(hp^.frames) then
         freemem(hp^.frames);
-      dispose(hp);
+      ReleaseExceptEntry(hp);
     end;
 end;
 
@@ -313,6 +407,7 @@ begin
   If _ExceptAddrStack=Nil then
     DoUnHandledException;
   ExceptObjectStack^.refcount := 0;
+  ReleaseAbandonedExceptions(_ExceptAddrStack);
   longjmp(_ExceptAddrStack^.Buf^,FPC_Exception);
 end;
 {$endif FPC_SYSTEM_HAS_RERAISE}

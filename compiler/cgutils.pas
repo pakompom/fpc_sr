@@ -425,9 +425,8 @@ uses
         two_N_minus_1:=aWord(1) shl (N-1);
 
         ad:=abs(d);
-        { Only the N-bit divisor's sign bit belongs here. aWord can be wider
-          than N, so a negative divisor otherwise contributes extra ones. }
-        t:=two_N_minus_1+((aWord(d) shr (N-1)) and 1);
+        { the sign bit of d: shifting aWord(d) by N-1 gives more than 1 for N smaller than aWord }
+        t:=two_N_minus_1+ord(d<0);
         anc:=t-1-t mod ad;               { absolute value of nc }
         p:=(N-1);                        { initialize p }
         q1:=two_N_minus_1 div anc;       { initialize q1 = 2**p/abs(nc) }

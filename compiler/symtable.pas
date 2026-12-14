@@ -77,6 +77,9 @@ interface
           procedure check_forwards;
           procedure checklabels;
           function  needs_init_final : boolean; virtual;
+          { something needs_init_final depends on has changed without a
+            symbol being inserted or deleted: it is determined again }
+          procedure init_final_changed;
           function  has_non_trivial_init:boolean;virtual;
           function is_derefimpl_built: boolean;
           function is_deref_built: boolean;
@@ -378,6 +381,8 @@ interface
     function  try_search_system_type(const s: TIDString): ttypesym;
     function  try_search_current_module_type(const s: TIDString): ttypesym;
     function  search_system_proc(const s: TIDString): tprocdef;
+    { true if the system unit declares procedure s }
+    function  system_proc_exists(const s: TIDString): boolean;
     function  search_named_unit_globaltype(const unitname, typename: TIDString; throwerror: boolean): ttypesym;
     function  search_struct_member(pd : tabstractrecorddef;const s : string):tsym;
     function  search_struct_member_no_helper(pd : tabstractrecorddef;const s : string):tsym;
@@ -1156,7 +1161,11 @@ implementation
            paravarsym :
              begin
                if assigned(tabstractvarsym(sym).vardef) and
-                  is_managed_type(tabstractvarsym(sym).vardef) then
+                  is_managed_type(tabstractvarsym(sym).vardef) and
+                  not(
+                      (tsym(sym).typ=fieldvarsym) and
+                      tfieldvarsym(sym).is_unsafe_ref
+                     ) then
                  include(tableoptions,sto_needs_init_final);
                if is_record((tabstractvarsym(sym).vardef)) and
                    (mop_initialize in trecordsymtable(trecorddef(tabstractvarsym(sym).vardef).symtable).managementoperators) then
@@ -1184,6 +1193,12 @@ implementation
       begin
          do_init_final_check;
          result:=sto_needs_init_final in tableoptions;
+      end;
+
+
+    procedure tstoredsymtable.init_final_changed;
+      begin
+        init_final_check_done:=false;
       end;
 
 
@@ -4397,11 +4412,12 @@ implementation
 
     function search_assignment_operator(from_def,to_def:Tdef;explicit:boolean):Tprocdef;
       begin
-        { search record/object symtable first for a suitable operator }
+        { search record/object symtable first for a suitable operator; only for
+          this search, so the module's helpers and generics stay as they are }
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(from_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(from_def).symtable);
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(to_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(to_def).symtable);
 
         { if type conversion is explicit then search first for explicit
           operator overload and if not found then use implicit operator }
@@ -4424,9 +4440,9 @@ implementation
 
         { restore symtable stack }
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(to_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(to_def).symtable);
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(from_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(from_def).symtable);
       end;
 
 
@@ -4555,6 +4571,19 @@ implementation
           message1(cg_f_unknown_compilerproc,s);
         result:=tprocdef(tprocsym(srsym).procdeflist[0]);
     end;
+
+
+    function  system_proc_exists(const s: TIDString): boolean;
+      var
+        srsym: tsym;
+      begin
+        check_systemunit_loaded;
+        srsym:=tsym(systemunit.find(s));
+        if not assigned(srsym) and
+           (cs_compilesystem in current_settings.moduleswitches) then
+          srsym:=tsym(systemunit.Find(upper(s)));
+        result:=assigned(srsym) and (srsym.typ=procsym);
+      end;
 
 
     function search_named_unit_globaltype(const unitname, typename: TIDString; throwerror: boolean): ttypesym;
@@ -5042,6 +5071,7 @@ implementation
            end;
          Message1(parser_c_macro_defined,mac.name);
          mac.defined:=true;
+         mac.defined_by_modeswitch:=false;
       end;
 
 

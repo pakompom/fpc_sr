@@ -31,7 +31,7 @@ Type TGrpArr = Array [0..0] of TGid;            { C style array workarounds}
      pFilDes = ^TFilDes;
 
 const
-{$if (defined(linux) and defined(cpu32) and not defined(fs32bit)) or defined(aix)}
+{$if ((defined(linux) or defined(solaris)) and defined(cpu32) and not defined(fs32bit)) or defined(aix)}
     suffix64bit = '64';
     darwinsuffix64bit = '';
 {$elseif defined(darwin_new_iostructs) and not defined(iphonesim) and (defined(cpui386) or defined(cpux86_64))}
@@ -48,7 +48,7 @@ const
     function  FPSigProcMask(how:cint;const nset : sigset;var oset : sigset):cint;cdecl; external clib name 'sigprocmask';
     Function  FpSigPending   (var nset : sigset): cInt; external clib name 'sigpending';
     Function  FpSigSuspend   (constref sigmask : TSigSet): cInt; external clib name 'sigsuspend';
-{$if not defined(darwin) and not defined(haiku) and not defined(beos)}
+{$if not defined(darwin) and not defined(FPC_SYS_SIGTIMEDWAIT_UNAVAILABLE)}
     Function  FpSigTimedWait (Constref sigset : TSigSet; info : Psiginfo; timeout:Ptimespec): cInt; cdecl; external clib name 'sigtimedwait';
 {$endif}
     Function  FpUmask       (cmask : TMode): TMode; cdecl; external clib name 'umask';
@@ -64,6 +64,12 @@ const
     function  FpTimes	(var buffer : tms): TClock; cdecl; external clib name 'times';
 
     Function  FpAlarm      (seconds : cuint) : cuint; cdecl;external clib name 'alarm';
+{$ifdef FPC_HAS_ITIMER}
+    // Sets interval timer which (ITIMER_*) to value, returning the previous setting in ovalue when not nil
+    Function  FpSetITimer  (which : cint; value : PItimerVal; ovalue : PItimerVal): cint; cdecl; external clib name 'setitimer';
+    // Returns the current setting of interval timer which (ITIMER_*)
+    Function  FpGetITimer  (which : cint; value : PItimerVal): cint; cdecl; external clib name 'getitimer';
+{$endif FPC_HAS_ITIMER}
     Function  FpPause   : cInt; cdecl; external clib name 'pause';
     Function  FpSleep      (seconds : cuint): cuint; external clib name 'sleep';
 
@@ -183,7 +189,7 @@ const
     function  FpReaddir (dirp : pdir) : pdirent;cdecl; external clib name 'readdir'+suffix64bit;
     function  FpClosedir (dirp : pdir): cint; cdecl; external clib name 'closedir'{$ifdef aix}+suffix64bit{$endif};
     function  FpSigaction (sig: cint;var act : sigactionrec; var oact : sigactionrec): cint; cdecl; external clib name 'sigaction';
-{$if not defined(darwin) and not defined(haiku) and not defined(beos)}
+{$if not defined(darwin) and not defined(FPC_SYS_SIGTIMEDWAIT_UNAVAILABLE)}
     Function  FpSigTimedWait (Const sigset : TSigSet; info : Psiginfo; var timeout:Ttimespec): cInt; cdecl; external clib name 'sigtimedwait';
 {$endif}
     function  FpTime       (tloc:ptime_t): time_t; cdecl; external clib name 'time';

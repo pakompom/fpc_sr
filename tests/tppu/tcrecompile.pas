@@ -63,12 +63,19 @@ type
     procedure TestBug41457; // two cycles of size 2 and 3
     procedure TestPrgNameClash1; // prg name clash with unit
     procedure TestReloadClass; // loaded class parameters and inline bodies after dependency reload
+    procedure TestReloadClassIs; // "is" on a loaded subclass after its parent unit is recompiled
 
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
     procedure TestUr_newmainsrc1; // ant->bird, change bird.pas
     procedure TestUr_cycle2; //  ant->bird, bird.impl->ant
     procedure TestUr_pkg1; // pkg2 uses pkg1, pk1 changes
+
+    // positions in a loaded ppu
+    procedure TestMacroInclude1; // ant's first include file is named "Macro a.inc", prg reports declarations in it
+
+    // resources
+    procedure TestResourceLFM1; // ToDo: prg->ant, ant has {$R *.lfm}, touch lfm
 
     // inline
     procedure TestInline1; // ant->bird->cat, cat inline body changes
@@ -583,6 +590,100 @@ begin
   CheckCompiled(['ur_pkg1_bird.pas','ur_pkg1_cat.pas']);
 end;
 
+procedure TTestRecompile.TestMacroInclude1;
+// ant declares the overloads of P in two include files, the first named
+// "Macro a.inc". prg calls P wrongly, so the compiler lists both declarations
+// with their positions, which it takes from ant's ppu.
+var
+  Dir, Line: String;
+  Params, Lines: TStringList;
+  i: Integer;
+  FoundA, FoundB: Boolean;
+begin
+  Dir:='macroinclude1';
+  OutDir:=Dir+PathDelim+'ppus';
+  CleanOutputDir;
+
+  // compiled in its own directory, ant stores its include files without a path
+  Step:='Compile ant';
+  Lines:=nil;
+  Params:=TStringList.Create;
+  try
+    Params.Add('-FEppus');
+    Params.Add('macroinclude1_ant.pas');
+    if not RunTool(ExpandFileName(PP),Params,Dir,false,true,Lines) then
+      Fail('compile failed, Step='+Step);
+  finally
+    Lines.Free;
+    Params.Free;
+  end;
+
+  Step:='Compile prg';
+  Lines:=nil;
+  Params:=TStringList.Create;
+  try
+    Params.Add('-vh');
+    Params.Add('-Fu'+OutDir);
+    Params.Add('-FE'+OutDir);
+    Params.Add(Dir+PathDelim+'macroinclude1_prg.pas');
+    if RunTool(PP,Params,'',false,false,Lines) then
+      Fail('compile succeeded, Step='+Step);
+    FoundA:=false;
+    FoundB:=false;
+    for i:=0 to Lines.Count-1 do
+    begin
+      Line:=Lines[i];
+      if (LeftStr(Line,length('Compiling '))='Compiling ')
+          and (ExtractFileName(copy(Line,length('Compiling ')+1,length(Line)))='macroinclude1_ant.pas') then
+        Fail('ant was compiled again instead of read from its ppu, Step='+Step);
+      if Pos('Found declaration',Line)>0 then
+      begin
+        writeln(Line);
+        if (Pos('Macro a.inc(2,11)',Line)>0) and (Pos('P(LongInt)',Line)>0) then
+          FoundA:=true;
+        if (Pos('macroinclude1_b.inc(3,11)',Line)>0) and (Pos('ShortString',Line)>0) then
+          FoundB:=true;
+      end;
+    end;
+    if not FoundA then
+      Fail('P(LongInt) not reported at "Macro a.inc(2,11)", Step='+Step);
+    if not FoundB then
+      Fail('P(const ShortString) not reported at "macroinclude1_b.inc(3,11)", Step='+Step);
+  finally
+    Lines.Free;
+    Params.Free;
+  end;
+end;
+
+procedure TTestRecompile.TestResourceLFM1;
+// prg->ant, ant has {$R *.lfm}, touch lfm
+var
+  Dir: String;
+begin
+  exit; // ToDo
+
+  Dir:='reslfm1';
+  UnitPath:=Dir;
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'reslfm1_prg.pas';
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['reslfm1_prg.pas','reslfm1_ant.pas'],['reslfm1_prg.or']);
+
+  Step:='Second compile';
+  Compile;
+  // nothing changed, ant.ppu is kept
+  CheckCompiled(['reslfm1_prg.pas'],['reslfm1_prg.or']);
+
+  Step:='Third compile';
+  TouchFile(Dir+PathDelim+'reslfm1_ant.lfm');
+  Compile;
+  // the lfm changed, so ant must be recompiled
+  CheckCompiled(['reslfm1_prg.pas','reslfm1_ant.pas'],['reslfm1_prg.or']);
+end;
+
 procedure TTestRecompile.TestCycle2_ChangeB;
 // prog->ant->bird, bird.impl->ant, change bird same crc
 var
@@ -637,6 +738,31 @@ begin
   Step:='Third compile';
   Compile;
   CheckCompiled(['reloadclass_prg.pas']);
+end;
+
+procedure TTestRecompile.TestReloadClassIs;
+// child defines TChild = class(TBase). Changing control recompiles base.
+// child.ppu stays loaded, so "Value is TChild" must see the new TBase.
+var
+  Dir: String;
+begin
+  Dir:='reloadclassis';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'isprg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'iscontrol.pas',
+    Dir+PathDelim+'src2'+PathDelim+'iscontrol.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['isprg.pas','isbase.pas','ischild.pas','iscontrol.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['isprg.pas','isbase.pas','iscontrol.pas']);
 end;
 
 procedure TTestRecompile.TestCycle3_ChangeC;

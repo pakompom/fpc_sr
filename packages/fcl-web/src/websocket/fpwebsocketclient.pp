@@ -33,6 +33,13 @@ Type
 
   TWSClientHandShakeEvent = Procedure(Sender : TObject; aHeaders : TStrings) of Object;
   TWSClientHandShakeResponseEvent = Procedure(Sender : TObject; aResponse : TWSHandShakeResponse; Var aAllow : Boolean) of Object;
+  // Reports a received handshake response, accepted or rejected.
+  // aHeaders: copy of all received lines, starting with the status line.
+  // aValidUpgrade: result of the upgrade validation, before OnHandshakeResponse.
+  TWSClientHandshakeResponseHeadersEvent = Procedure(Sender : TObject;
+    const aHTTPVersion : String; aStatusCode : Integer;
+    const aStatusText : String; const aHeaders : array of String;
+    aValidUpgrade : Boolean) of Object;
   TWSErrorEvent = Procedure (Sender : TObject; E : Exception) of object;
 
   { TWSMessagePump }
@@ -125,6 +132,9 @@ Type
     FLoadActive : Boolean;
     FHostName: String;
     FUseSSL: Boolean;
+    FVerifySSLCertificate: Boolean;
+    FCertCAFileName: String;
+    FTrustedCertsDir: String;
     FResource: string;
     FConnectTimeout: Integer;
     FOptions: TWSOptions;
@@ -139,6 +149,7 @@ Type
     FHandshakeResponse: TWSHandShakeResponse;
     FOnSendHandShake: TWSClientHandshakeEvent;
     FOnHandshakeResponse: TWSClientHandshakeResponseEvent;
+    FOnHandshakeResponseHeaders: TWSClientHandshakeResponseHeadersEvent;
     FConnection: TWebSocketClientConnection;
     FOnMessageReceived: TWSMessageEvent;
     FOnControl: TWSControlEvent;
@@ -180,6 +191,9 @@ Type
     procedure SetMaxMessagePayloadSize(const Value: QWord);
     procedure SetAutoCheckMessages(const Value: Boolean);
     procedure SendHeaders(aHeaders: TStrings);
+    procedure NotifyHandshakeResponseHeaders(const aHTTPVersion: String;
+      aStatusCode: Integer; const aStatusText: String; aHeaders: TStrings;
+      aValidUpgrade: Boolean);
     procedure ConnectionDisconnected(Sender: TObject);
   Protected
     Procedure CheckInactive;
@@ -234,7 +248,7 @@ Type
     // Maximum accepted reassembled message payload, 0 means unlimited.
     Property MaxMessagePayloadSize : QWord Read FMaxMessagePayloadSize
       Write SetMaxMessagePayloadSize;
-    // Mask to use for outgoing frames
+    // Outgoing frames are masked, each with a new random mask; a value of 0 is replaced by a random one at connect.
     Property OutGoingFrameMask : Integer Read FOutGoingFrameMask Write FOutGoingFrameMask;
     // Port to connect to
     Property Port : Integer Read FPort Write SetPort;
@@ -242,10 +256,19 @@ Type
     Property Resource : string Read FResource Write SetResource;
     // User SSL when connecting
     Property UseSSL : Boolean Read FUseSSL Write SetUseSSL;
+    // Verify the server certificate and host name when UseSSL is set; takes effect on the next Connect
+    Property VerifySSLCertificate : Boolean Read FVerifySSLCertificate Write FVerifySSLCertificate;
+    // File with trusted CA certificates (e.g. PEM) used by VerifySSLCertificate
+    Property CertCAFileName : String Read FCertCAFileName Write FCertCAFileName;
+    // Directory with trusted CA certificates used by VerifySSLCertificate
+    Property TrustedCertsDir : String Read FTrustedCertsDir Write FTrustedCertsDir;
     // Events
     // Called when handshake is about to be sent
     Property OnSendHandShake : TWSClientHandshakeEvent Read FOnSendHandShake Write FOnSendHandshake;
-    // Called when handshake response is received
+    // Called with the handshake response headers for any HTTP status; exceptions are reported to the message pump.
+    Property OnHandshakeResponseHeaders : TWSClientHandshakeResponseHeadersEvent
+      Read FOnHandshakeResponseHeaders Write FOnHandshakeResponseHeaders;
+    // Called after protocol validation succeeds; may veto acceptance.
     Property OnHandshakeResponse : TWSClientHandshakeResponseEvent Read FOnHandshakeResponse Write FOnHandshakeResponse;
     // Called when a text message is received.
     property OnMessageReceived: TWSMessageEvent read FOnMessageReceived write FOnMessageReceived;
@@ -269,8 +292,12 @@ Type
     Property MaxMessagePayloadSize;
     Property Resource;
     Property UseSSL;
+    Property VerifySSLCertificate;
+    Property CertCAFileName;
+    Property TrustedCertsDir;
     Property OnSendHandShake;
     Property OnHandshakeResponse;
+    Property OnHandshakeResponseHeaders;
     property OnMessageReceived;
     property OnDisconnect;
     property OnConnect;
@@ -321,7 +348,7 @@ uses sha1;
   safely return from that callback through an already destroyed object.
 
   TWSMessagePump.AddClient accepts the public base parameter for compatibility
-  but requires a TWebSocketClientConnection carrying this unit's managed
+  but requires a TWebSocketClientConnection with this unit's managed
   session.  A raw TWSClientConnection has no lifetime lease and therefore
   cannot be read safely while an unrelated owner may destroy it.
 
@@ -1642,7 +1669,9 @@ begin
     if UseSSL then
       begin
       SSLHandler := TSSLSocketHandler.GetDefaultHandler;
-      SSLHandler.VerifyPeerCert := False;
+      SSLHandler.VerifyPeerCert := FVerifySSLCertificate;
+      SSLHandler.CertificateData.CertCA.FileName := FCertCAFileName;
+      SSLHandler.CertificateData.TrustedCertsDir := FTrustedCertsDir;
       end;
     NewSocket:=TInetSocket.Create(HostName,Port,ConnectTimeout,SSLHandler);
     NewTransport:=TWSClientTransport.Create(NewSocket);
@@ -2078,6 +2107,33 @@ begin
   end;
 end;
 
+procedure TCustomWebsocketClient.NotifyHandshakeResponseHeaders(
+  const aHTTPVersion: String; aStatusCode: Integer; const aStatusText: String;
+  aHeaders: TStrings; aValidUpgrade: Boolean);
+var
+  lHandler: TWSClientHandshakeResponseHeadersEvent;
+  lHeaders: array of String;
+  lIdx: Integer;
+
+begin
+  lHandler:=FOnHandshakeResponseHeaders;
+  if not Assigned(lHandler) then
+    Exit;
+  try
+    lHeaders:=[];
+    SetLength(lHeaders,aHeaders.Count);
+    for lIdx:=0 to aHeaders.Count-1 do
+      lHeaders[lIdx]:=aHeaders[lIdx];
+    lHandler(Self,aHTTPVersion,aStatusCode,aStatusText,lHeaders,aValidUpgrade);
+  except
+    on E: Exception do
+      ReportCallbackError(FMessagePump,E);
+    else
+      ;
+  end;
+end;
+
+
 Function TCustomWebsocketClient.ReadHandShakeResponse : Boolean;
 
   Function ParseResponseStatus(const aLine : String;
@@ -2168,7 +2224,13 @@ begin
     ValidStatus:=(aHeaders.Count>0) and
       ParseResponseStatus(aHeaders[0],HTTPVersion,StatusCode,StatusText) and
       (StatusCode=101);
-    Result:=ValidStatus and CallbackClient.CheckHandShakeResponse(aHeaders);
+    try
+      Result:=ValidStatus and CallbackClient.CheckHandShakeResponse(aHeaders);
+    finally
+      if Session.IsOpen and CallbackClient.IsCurrentSession(Session) then
+        CallbackClient.NotifyHandshakeResponseHeaders(HTTPVersion,StatusCode,
+          StatusText,aHeaders,Result);
+    end;
     if (not Session.IsOpen) or
        (not CallbackClient.IsCurrentSession(Session)) then
       begin
@@ -2452,7 +2514,7 @@ begin
   { A raw TWSClientConnection has no reference/lifetime protocol. Accepting
     one here would let its external owner free it while CheckIncoming runs.
     Preserve the public entry point, but fail before registration unless the
-    connection carries the managed session used by this client unit. }
+    connection has the managed session used by this client unit. }
   if not (aConnection is TWebSocketClientConnection) then
     Raise EWebSocketClient.Create('The message pump requires a client session connection');
   Session:=TWSClientSession(TWebSocketClientConnection(aConnection).FClientSession);

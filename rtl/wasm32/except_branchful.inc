@@ -26,6 +26,8 @@ Var
   ExceptTryLevel    : ObjpasInt;
   RaisedException   : Boolean;
 
+{$i excreserve.inc}
+
 {$ifdef FPC_USE_PSABIEH}
 {$i psabieh.inc}
 {$endif}
@@ -85,7 +87,8 @@ var
   _ExceptObjectStack : ^PExceptObject;
   framebufsize,
   framecount  : PtrInt;
-  frames      : PCodePointer;
+  frames,
+  newframes   : PCodePointer;
   prev_frame,
   curr_frame  : Pointer;
   curr_addr   : CodePointer;
@@ -94,7 +97,7 @@ begin
   writeln ('In PushExceptObject');
 {$endif}
   _ExceptObjectStack:=@ExceptObjectStack;
-  NewObj:=AllocMem(sizeof(TExceptObject));
+  NewObj:=AllocExceptEntry(AnAddr,AFrame);
   NewObj^.Next:=_ExceptObjectStack^;
   _ExceptObjectStack^:=NewObj;
 
@@ -122,8 +125,11 @@ begin
             break;
           if (framecount>=framebufsize) then
             begin
+              newframes:=GrowExceptFrames(frames,framecount,framebufsize+16);
+              if newframes=nil then
+                break;
+              frames:=newframes;
               inc(framebufsize,16);
-              reallocmem(frames,framebufsize*sizeof(codepointer));
             end;
           frames[framecount]:=curr_addr;
           inc(framecount);
@@ -137,27 +143,30 @@ end;
 var
   UnhandledExceptionFreeing : Boolean;
 
-{ Remove the top entry of the exception object stack and free its frames, the
-  entry itself, and the exception object unless it was acquired. Does nothing
-  when called again while freeing. }
+{ Remove all entries of the exception object stack and free their frames, the
+  entries themselves, and the exception objects that were not acquired. Does
+  nothing when called again while freeing. }
 procedure FreeUnhandledException;
 var
   lEntry : PExceptObject;
   lObj : TObject;
 begin
-  lEntry:=ExceptObjectStack;
-  if (lEntry=nil) or UnhandledExceptionFreeing then
+  if UnhandledExceptionFreeing then
     exit;
   UnhandledExceptionFreeing:=True;
-  if lEntry^.refcount=0 then
-    lObj:=lEntry^.FObject
-  else
-    lObj:=nil;
-  ExceptObjectStack:=lEntry^.next;
-  if assigned(lEntry^.frames) then
-    freemem(lEntry^.frames);
-  dispose(lEntry);
-  lObj.Free;
+  while ExceptObjectStack<>nil do
+    begin
+      lEntry:=ExceptObjectStack;
+      if lEntry^.refcount=0 then
+        lObj:=lEntry^.FObject
+      else
+        lObj:=nil;
+      ExceptObjectStack:=lEntry^.next;
+      if assigned(lEntry^.frames) then
+        freemem(lEntry^.frames);
+      ReleaseExceptEntry(lEntry);
+      lObj.Free;
+    end;
 end;
 
 
@@ -234,7 +243,7 @@ begin
        ExceptObjectStack:=hp^.next;
        if assigned(hp^.frames) then
          freemem(hp^.frames);
-       dispose(hp);
+       ReleaseExceptEntry(hp);
        erroraddr:=nil;
     end;
 end;
@@ -269,7 +278,7 @@ begin
       _ExceptObjectStack^.next:=hp^.next;
       if assigned(hp^.frames) then
         freemem(hp^.frames);
-      dispose(hp);
+      ReleaseExceptEntry(hp);
     end;
 end;
 
@@ -304,7 +313,7 @@ begin
   writeln ('In reraise2');
 {$endif}
   _ExceptObjectStack:=ExceptObjectStack;
-  NewObj:=AllocMem(sizeof(TExceptObject));
+  NewObj:=AllocExceptEntry(nil,nil);
   NewObj^.Next:=_ExceptObjectStack^.Next;
   _ExceptObjectStack^.Next:=NewObj;
 

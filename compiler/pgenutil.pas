@@ -54,12 +54,19 @@ uses
     procedure add_generic_dummysym(sym:tsym;const name:tidstring);
     function resolve_generic_dummysym(const name:tidstring):tsym;
     function could_be_generic(const name:tidstring):boolean;inline;
+    { whether the current token closes a list of type arguments: ">", or ">>"
+      read as one shift operator in code, whose first ">" closes it }
+    function is_type_args_close:boolean;
+    { consumes the ">" that closes a list of type arguments; of ">>", only the
+      first, leaving ">" as the current token for the enclosing list }
+    procedure consume_type_args_close;
     function try_implicit_specialization(sym:tsym;para:tnode;pdoverloadlist:tfpobjectlist;var unnamed_syms:tfplist;var first_procsym:tsym;var hasoverload:boolean):boolean;
     function finalize_specialization(var pd:tprocdef;spezcontext:tspecializationcontext):boolean;
 
     procedure generate_specialization_procs;
     procedure generate_specializations_for_forwarddef(def:tdef);
     procedure maybe_add_pending_specialization(def:tdef;unnamed_syms:tfplist);
+    procedure free_unnamed_symbols(var unnamed_syms:tfplist);
     function determine_generic_def(const name:tidstring):tstoreddef;
 
     function is_or_belongs_to_current_genericdef(def:tdef):boolean;
@@ -71,7 +78,7 @@ implementation
 
 uses
   { common }
-  cutils,fpchash,
+  cdynset,cutils,fpchash,
   { global }
   globals,tokens,verbose,finput,constexp,
   { symtable }
@@ -102,7 +109,7 @@ uses
           module:=current_module;
         if not assigned(module) then
           internalerror(2016112802);
-        namepart:='_$'+hexstr(module.moduleid,8)+'$$'+paramtype.unique_id_str;
+        namepart:='_$'+module.modulename^+'$$'+paramtype.unique_id_str;
         if constprettyname<>'' then
           namepart:=namepart+'$$'+constprettyname;
         { we use the full name of the type to uniquely identify it }
@@ -185,7 +192,7 @@ uses
         enumsym : tsym;
         enumname : string;
         sp : pchar;
-        ps : ^tconstset;
+        ps : pointer;
         pd : ^bestreal;
         i,l : integer;
       begin
@@ -225,13 +232,13 @@ uses
             end;
           setconstn:
             begin
-              new(ps);
-              ps^:=tsetconstnode(node).value_set^;
+              ps:=nil;
+              tdynset(ps):=tsetconstnode(node).value_set;
               sym:=cconstsym.create_ptr(undefinedname,constset,ps,fromdef);
               setdef:=tsetdef(tsetconstnode(node).resultdef);
               prettyname:='[';
               for i := setdef.setbase to setdef.setmax do
-                if i in tsetconstnode(node).value_set^ then
+                if i in tsetconstnode(node).value_set then
                   begin
                     if setdef.elementdef.typ=enumdef then
                       enumsym:=tenumdef(setdef.elementdef).int2enumsym(i)
@@ -562,6 +569,7 @@ uses
         module : tmodule;
         constprettyname : string;
         validparam : boolean;
+        istypeinquiry : boolean;
       begin
         result:=true;
         prettyname:='';
@@ -582,7 +590,7 @@ uses
             module:=find_module_from_symtable(parsedtype.owner);
             if not assigned(module) then
               internalerror(2016112801);
-            namepart:='_$'+hexstr(module.moduleid,8)+'$$'+parsedtype.unique_id_str;
+            namepart:='_$'+module.modulename^+'$$'+parsedtype.unique_id_str;
             specializename:='$'+namepart;
             prettyname:=parsedtype.fullownerhierarchyname(true,true)+parsedtype.typesym.prettyname;
             if assigned(poslist) then
@@ -594,13 +602,15 @@ uses
           end
         else
           specializename:='$';
-        while not (current_scanner.token in [_GT,_RSHARPBRACKET]) do
+        while not is_type_args_close do
           begin
             { "first" is set to false at the end of the loop! }
             if not first then
               consume(_COMMA);
             block_type:=bt_type;
             tmpparampos:=current_filepos;
+            { "type of <operand>" }
+            istypeinquiry:=current_scanner.token=_TYPE;
             typeparam:=factor(false,[ef_accept_equal]);
             { determine if the typeparam node is a valid type or const }
             validparam:=typeparam.nodetype in tgeneric_param_nodes;
@@ -622,7 +632,15 @@ uses
                 if typeparam.resultdef.typ<>errordef then
                   begin
                     if (typeparam.nodetype=typen) and not assigned(typeparam.resultdef.typesym) then
-                      message(type_e_generics_cannot_reference_itself)
+                      begin
+                        if istypeinquiry then
+                          begin
+                            MessagePos1(tmpparampos,type_e_type_inquiry_generic_param_needs_name,typeparam.resultdef.typename);
+                            result:=false;
+                          end
+                        else
+                          message(type_e_generics_cannot_reference_itself);
+                      end
                     else if (typeparam.resultdef.typ<>errordef) then
                       begin
                         { all non-type nodes are considered const }
@@ -718,6 +736,27 @@ uses
             sym.ChangeOwnerAndName(owner,sym.realname);
           end;
         unnamed_syms.clear;
+      end;
+
+
+    procedure free_unnamed_symbols(var unnamed_syms:tfplist);
+      var
+        i : integer;
+        sym : tsym;
+      begin
+        if not assigned(unnamed_syms) then
+          exit;
+        { creating such a symbol made it its definition's type symbol, which the
+          definition must not keep once the symbol is freed }
+        for i:=0 to unnamed_syms.count-1 do
+          begin
+            sym:=tsym(unnamed_syms[i]);
+            if (sym.typ=typesym) and
+               assigned(ttypesym(sym).typedef) and
+               (ttypesym(sym).typedef.typesym=sym) then
+              ttypesym(sym).typedef.typesym:=nil;
+          end;
+        TFPList.FreeAndNilObjects(unnamed_syms);
       end;
 
 
@@ -1361,7 +1400,7 @@ uses
                 else
                   begin
                     { the specialization was not chosen so clean up any unnamed syms }
-                    TFPList.FreeAndNilObjects(pd_unnamed_syms);
+                    free_unnamed_symbols(pd_unnamed_syms);
                   end;
               end;
           end;
@@ -1597,8 +1636,7 @@ uses
             result:=tstoreddef(tprocsym(context.sym).procdefList[0]);
           end;
 
-        if not try_to_consume(_GT) then
-          consume(_RSHARPBRACKET);
+        consume_type_args_close;
       end;
 
     function generate_specialization_phase2(context:tspecializationcontext;genericdef:tstoreddef;parse_class_parent:boolean;const _prettyname:ansistring):tdef;
@@ -1742,6 +1780,10 @@ uses
         psym,
         srsym : tsym;
         flags : thccflags;
+        declendsettings,
+        callersettings : tsettings;
+        indeclsettings : boolean;
+        olddefproccall : tproccalloption;
         def : tdef;
         old_block_type : tblock_type;
         state : tspecializationstate;
@@ -1762,6 +1804,51 @@ uses
         pd : tprocdef;
         pdflags : tpdflags;
         ppflags : tparse_proc_flags;
+
+        { The replay of the declaration can end before the work that completes
+          the specialization: the scanner has then returned to the enclosing
+          replay or source and to its settings. That work uses the settings the
+          declaration's replay had at its end, stored in declendsettings. }
+        procedure enter_declaration_settings;
+          begin
+            indeclsettings:=replaydepth>=current_scanner.replay_stack_depth;
+            if indeclsettings then
+              begin
+                callersettings:=current_settings;
+                current_settings:=declendsettings;
+                current_settings.pmessage:=callersettings.pmessage;
+              end;
+          end;
+
+        procedure leave_declaration_settings;
+          begin
+            if indeclsettings then
+              begin
+                callersettings.pmessage:=current_settings.pmessage;
+                current_settings:=callersettings;
+              end;
+          end;
+
+        { Where the replayed declaration names no calling convention, the
+          specialization takes the one the generic's own declaration was
+          completed with: the replay can apply a switch recorded at the end of
+          the declaration before the point where an ordinary declaration is
+          completed, and a convention given only on a routine's implementation
+          is not in its replayed declaration. }
+        procedure use_generic_calling_convention(aspecpd:tabstractprocdef);
+          var
+            genpd : tabstractprocdef;
+          begin
+            if is_funcref(genericdef) then
+              genpd:=get_invoke_procdef(tobjectdef(genericdef))
+            else if genericdef.typ in [procdef,procvardef] then
+              genpd:=tabstractprocdef(genericdef)
+            else
+              exit;
+            if not (po_hascallingconvention in aspecpd.procoptions) then
+              current_settings.defproccall:=genpd.proccalloption;
+          end;
+
       begin
         if not assigned(context) then
           internalerror(2015052203);
@@ -2090,7 +2177,7 @@ uses
                 replaydepth:=current_scanner.replay_stack_depth;
                 if genericdef.typ=procdef then
                   begin
-                    current_scanner.startreplaytokens(tprocdef(genericdef).genericdecltokenbuf,hmodule.change_endian);
+                    current_scanner.startreplaytokens(tprocdef(genericdef).genericdecltokenbuf,hmodule.change_endian,@declendsettings);
                     parse_proc_head(tprocdef(genericdef).struct,tprocdef(genericdef).proctypeoption,[],genericdef,generictypelist,pd);
                     if assigned(pd) then
                       begin
@@ -2107,7 +2194,7 @@ uses
                   end
                 else
                   begin
-                    current_scanner.startreplaytokens(genericdef.generictokenbuf,hmodule.change_endian);
+                    current_scanner.startreplaytokens(genericdef.generictokenbuf,hmodule.change_endian,@declendsettings);
                     if assigned(context.forwarddef) then
                       begin
                         tsrsym:=nil;
@@ -2158,11 +2245,16 @@ uses
 
                       if oo_is_forward in tobjectdef(result).objectoptions then
                         add_forward_generic_def(result,context)
-                      else if not (oo_inherits_not_specialized in tobjectdef(result).objectoptions) then
-                        build_vmt(tobjectdef(result))
                       else
-                        { update the procdevs to add hidden self param }
-                        insert_struct_hidden_paras(tobjectdef(result));
+                        begin
+                          enter_declaration_settings;
+                          if not (oo_inherits_not_specialized in tobjectdef(result).objectoptions) then
+                            build_vmt(tobjectdef(result))
+                          else
+                            { update the procdevs to add hidden self param }
+                            insert_struct_hidden_paras(tobjectdef(result));
+                          leave_declaration_settings;
+                        end;
                     end;
                   { handle params, calling convention, etc }
                   procvardef:
@@ -2181,6 +2273,11 @@ uses
                         end;
                       if replaydepth<current_scanner.replay_stack_depth then
                         parse_proctype_directives(tprocvardef(result));
+                      enter_declaration_settings;
+                      { before adjust_funcref: converting a function reference
+                        completes its Invoke }
+                      olddefproccall:=current_settings.defproccall;
+                      use_generic_calling_convention(tprocvardef(result));
                       if po_is_function_ref in tprocvardef(result).procoptions then
                         adjust_funcref(result,srsym,nil);
                       if result.typ=procvardef then
@@ -2188,6 +2285,8 @@ uses
                       else
                         flags:=hcc_default_actions_intf_struct;
                       handle_calling_convention(result,flags);
+                      current_settings.defproccall:=olddefproccall;
+                      leave_declaration_settings;
                       if not hintsprocessed and (replaydepth<current_scanner.replay_stack_depth) then
                         begin
                           try_consume_hintdirective(ttypesym(srsym).symoptions,ttypesym(srsym).deprecatedmsg);
@@ -2205,11 +2304,16 @@ uses
                       parse_proc_directives(pd,pdflags);
                       while try_consume_hintdirective(pd.symoptions,pd.deprecatedmsg) do
                         consume(_SEMICOLON);
+                      enter_declaration_settings;
+                      olddefproccall:=current_settings.defproccall;
+                      use_generic_calling_convention(tprocdef(result));
                       if parse_generic then
                         handle_calling_convention(tprocdef(result),hcc_default_actions_intf)
                       else
                         handle_calling_convention(tprocdef(result),hcc_default_actions_impl);
+                      current_settings.defproccall:=olddefproccall;
                       proc_add_definition(tprocdef(result));
+                      leave_declaration_settings;
                       { for partial specializations we implicitly declare the routine as
                         having its implementation although we'll not specialize it in reality }
                       if parse_generic then
@@ -2223,6 +2327,14 @@ uses
                         consume(_SEMICOLON);
                     end;
                 end;
+                { as in Delphi, the attributes written on a generic type's declaration are
+                  each specialization's; they go to the final def, so after a method
+                  reference has become an interface, and a specialization that is itself
+                  generic has no type information }
+                if (genericdef.typ<>procdef) and
+                   (result.typ<>errordef) and
+                   not(df_generic in result.defoptions) then
+                  specialize_rtti_attributes(genericdef,tstoreddef(result));
                 { Consume the remainder of the buffer }
                 while current_scanner.replay_stack_depth>replaydepth do
                   consume(current_scanner.token);
@@ -2825,6 +2937,30 @@ uses
           result:=tgenericdummyentry(list.last).resolvedsym
         else
           result:=nil;
+      end;
+
+
+    function is_type_args_close:boolean;
+      begin
+        { the shift operator ">>" is scanned as one token, but the keyword
+          "shr" is an identifier as well }
+        result:=(current_scanner.token in [_GT,_RSHARPBRACKET]) or
+                ((current_scanner.token=_OP_SHR) and (current_scanner.idtoken=_NOID));
+      end;
+
+
+    procedure consume_type_args_close;
+      begin
+        if (current_scanner.token=_OP_SHR) and (current_scanner.idtoken=_NOID) then
+          begin
+            current_scanner.token:=_GT;
+            { a recording of the tokens, a generic's body, gets this first ">"
+              here, and the second when the parser moves past it }
+            if assigned(current_scanner.recordtokenbuf) then
+              current_scanner.recordtoken;
+          end
+        else if not try_to_consume(_GT) then
+          consume(_RSHARPBRACKET);
       end;
 
 

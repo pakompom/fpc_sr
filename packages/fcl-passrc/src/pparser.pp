@@ -225,10 +225,11 @@ type
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; const ASourceFilename: String;
       ASourceLinenumber: Integer): TPasElement;overload;
+    // Create an element of class AClass, owned by this container
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; AVisibility: TPasMemberVisibility;
       const ASourceFilename: String; ASourceLinenumber: Integer): TPasElement;overload;
-      virtual; abstract;
+      virtual;
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; AVisibility: TPasMemberVisibility;
       const ASrcPos: TPasSourcePos; TypeParams: TFPList = nil): TPasElement; overload;
@@ -1046,6 +1047,17 @@ end;
 
 function TPasTreeContainer.CreateElement(AClass: TPTreeElement;
   const AName: String; AParent: TPasElement; AVisibility: TPasMemberVisibility;
+  const ASourceFilename: String; ASourceLinenumber: Integer): TPasElement;
+begin
+  Result := AClass.Create(AName, AParent);
+  AddOwnedElement(Result);
+  Result.Visibility := AVisibility;
+  Result.SourceFilename := ASourceFilename;
+  Result.SourceLinenumber := ASourceLinenumber;
+end;
+
+function TPasTreeContainer.CreateElement(AClass: TPTreeElement;
+  const AName: String; AParent: TPasElement; AVisibility: TPasMemberVisibility;
   const ASrcPos: TPasSourcePos; TypeParams: TFPList): TPasElement;
 begin
   Result := CreateElement(AClass, AName, AParent, AVisibility, ASrcPos.FileName,
@@ -1129,14 +1141,23 @@ end;
 function TPasTreeContainer.NeedArrayValues(El: TPasElement): boolean;
 var
   V: TPasVariable;
+  T: TPasType;
+  i: Integer;
 begin
   Result:=false;
   if El=nil then exit;
   if (El.ClassType=TPasConst) or (El.ClassType=TPasVariable) then
     begin
     V:=TPasVariable(El);
-    if V.VarType=nil then exit;
-    Result:=V.VarType.ClassType=TPasArrayType;
+    T:=V.VarType;
+    // follow alias chains, at most 32 deep
+    i:=0;
+    while (T is TPasAliasType) and (i<32) do
+      begin
+      T:=TPasAliasType(T).DestType;
+      Inc(i);
+      end;
+    Result:=(T<>nil) and (T.ClassType=TPasArrayType);
     end;
 end;
 
@@ -1997,7 +2018,7 @@ begin
     Result:=ParseSpecializeType(Parent,NamePos,TypeName,Name,Expr);
     exit;
     end
-  else if (CurToken in [tkBraceOpen,tkDotDot])  then // A: B..C or A: string(CP);
+  else if (CurToken in [tkBraceOpen,tkDotDot,tkPlus,tkMinus,tkMul,tkdiv,tkmod])  then // A: B..C, A: B+1..C or A: string(CP);
     begin
     if (lName='string') or (lName='ansistring') then
       K:=stkString
@@ -2603,6 +2624,8 @@ begin
       +' else '+ExprToText(TIfExpr(Expr).ElseExpr)
   else if (C=TCaseExpr) or (C=TTryExceptExpr) then
     Result:=Expr.GetDeclaration(true)
+  else if C=TInlineTypeExpr then
+    Result:=Expr.GetDeclaration(false)
   else
     ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,['TPasParser.ExprToText: '+Expr.ClassName]);
 end;
@@ -3317,7 +3340,8 @@ begin
   //    Result:=5;
     tknot, tkAt, tkAtAt, tkPower:
       Result:=4;
-    tkMul, tkDivision, tkdiv, tkmod, tkand, tkShl,tkShr, tkas, tkis:
+    tkMul, tkDivision, tkdiv, tkmod, tkand, tkShl,tkShr, tkas, tkis,
+    tkSymmetricalDifference:
       // Note that "is" has same precedence as "and" in Delphi and fpc, even though
       // some docs say otherwise. e.g. "Obj is TObj and aBool"
       Result:=3;
@@ -3615,37 +3639,51 @@ function TPasParser.DoParseConstValueExpression(AParent: TPasElement): TPasExpr;
     Result:=a;
   end;
 
+  // At "(": return true if "identifier :" follows, leaving CurToken at "(".
+  function IsRecordValuesStart: boolean;
+
+  begin
+    NextToken;
+    Result:=CurToken=tkIdentifier;
+    if Result then
+      begin
+      NextToken;
+      Result:=CurToken=tkColon;
+      UngetToken;
+      end;
+    UngetToken;
+  end;
+
 var
   x , v: TPasExpr;
   n : String;
   r : TRecordValues;
+  NeedArray: boolean;
 begin
   if CurToken = tkSquaredBraceOpen then
     begin
-    if Engine.NeedArrayValues(AParent) then
+    NeedArray:=Engine.NeedArrayValues(AParent);
+    // Peek at first element to decide parsing strategy
+    NextToken;
+    if NeedArray and (CurToken = tkSquaredBraceClose) then
       begin
-      // Peek at first element to decide parsing strategy
+      // Empty array: []
+      Result:=CreateArrayValues(AParent);
       NextToken;
-      if CurToken = tkSquaredBraceClose then
-        begin
-        // Empty array: []
-        Result:=CreateArrayValues(AParent);
-        NextToken;
-        Exit;
-        end;
-      if CurToken = tkBraceOpen then
-        begin
-        // First element starts with ( - record elements [(field:value), ...]
-        UngetToken;
-        ReadArrayValues(nil);
-        if CurToken <> tkSquaredBraceClose then
-          ParseExc(nParserExpectedCommaRBracket,SParserExpectedCommaRBracket);
-        NextToken;
-        Exit;
-        end;
-      // Not record elements, fall through to expression parser
-      UngetToken;
+      Exit;
       end;
+    if (CurToken = tkBraceOpen) and (NeedArray or IsRecordValuesStart) then
+      begin
+      // First element starts with ( - record elements [(field:value), ...]
+      UngetToken;
+      ReadArrayValues(nil);
+      if CurToken <> tkSquaredBraceClose then
+        ParseExc(nParserExpectedCommaRBracket,SParserExpectedCommaRBracket);
+      NextToken;
+      Exit;
+      end;
+    // Not record elements, fall through to expression parser
+    UngetToken;
     // Parse [...] as expression (set/array literal)
     Result:=DoParseExpression(AParent);
     Exit;
@@ -4328,9 +4366,19 @@ procedure TPasParser.ParseDeclarations(Declarations: TPasDeclarations);
 var
   HadTypeSection: boolean;
   CurBlock: TDeclType;
+  HadDeclInBlock: boolean;
+
+  procedure CheckBlockNotEmpty;
+  begin
+    if HadDeclInBlock then exit;
+    if CurBlock in [declConst,declResourcestring,declType,declVar,declThreadVar] then
+      ParseExcExpectedIdentifier;
+  end;
 
   procedure SetBlock(NewBlock: TDeclType);
   begin
+    CheckBlockNotEmpty;
+    HadDeclInBlock:=false;
     if CurBlock=NewBlock then exit;
     if CurBlock=declType then
       begin
@@ -4368,6 +4416,7 @@ var
 begin
   CurBlock := declNone;
   HadTypeSection:=false;
+  HadDeclInBlock:=false;
   while True do
   begin
     // A resourcestring or threadvar section ends at `operator` just as a var
@@ -4387,6 +4436,7 @@ begin
       begin
       If (CurModule is TPasProgram) and (CurModule.InitializationSection=Nil) then
         ParseExcTokenError('begin');
+      CheckBlockNotEmpty;
       ExpectToken(tkDot);
       break;
       end;
@@ -4590,6 +4640,7 @@ begin
       else
         ParseExcSyntaxError;
       end;
+      HadDeclInBlock:=true;
       end;
     tkGeneric:
       begin
@@ -4605,6 +4656,7 @@ begin
         begin
         CheckToken(tkIdentifier);
         ParseGenericTypeDecl(Declarations,true);
+        HadDeclInBlock:=true;
         end
       else if CurBlock = declNone then
         begin
@@ -9076,6 +9128,7 @@ var
   S: String;
   RangeExpr: TPasExpr;
   IsEqual: Boolean;
+  InlineExpr: TInlineTypeExpr;
 begin
   NextToken;
   S:='';
@@ -9089,8 +9142,20 @@ begin
         NextToken;
         if po_arrayrangeexpr in Options then
           begin
-          RangeExpr:=DoParseExpression(ArrType);
-          ArrType.AddRange(RangeExpr);
+          if CurToken=tkBraceOpen then
+            begin
+            // anonymous enumtype, e.g. array[(red,green)] of
+            InlineExpr:=TInlineTypeExpr(CreateElement(TInlineTypeExpr,'',ArrType,CurTokenPos));
+            InlineExpr.Kind:=pekInlineType;
+            ArrType.AddRange(InlineExpr);
+            InlineExpr.DestType:=ParseEnumType(InlineExpr,CurTokenPos,'');
+            NextToken;
+            end
+          else
+            begin
+            RangeExpr:=DoParseExpression(ArrType);
+            ArrType.AddRange(RangeExpr);
+            end;
           end
         else if CurToken<>tkSquaredBraceClose then
           S:=S+CurTokenText;

@@ -58,7 +58,7 @@ unit scandir;
 
     uses
       SysUtils,
-      cutils,cfileutl,
+      cdynset,cutils,cfileutl,
       globals,widestr,cpuinfo,tokens,
       verbose,comphook,ppu,
       scanner,switches,
@@ -644,11 +644,23 @@ unit scandir;
       end;
 
     procedure dir_imagebase;
+      var
+        value : int64;
       begin
         if not (target_info.system in (systems_windows+systems_wince)) then
           Message(scan_w_imagebase_not_support);
         current_scanner.skipspace;
-        imagebase:=current_scanner.readval;
+        { the target's address width, as -WB: a 64-bit target's base can be
+          above 4 GB, a narrower target's base must fit its address }
+        value:=current_scanner.readval64;
+{$ifndef cpu64bitaddr}
+        if (value<0) or (value>high(puint)) then
+          begin
+            Message3(type_e_range_check_error_bounds,tostr(value),'0',tostr(qword(high(puint))));
+            exit;
+          end;
+{$endif not cpu64bitaddr}
+        imagebase:=puint(value);
         ImageBaseSetExplicity:=true
       end;
 
@@ -1527,19 +1539,15 @@ unit scandir;
       function read_rtti_options: trtti_visibilities;
         var
           sym: ttypesym;
-          value: tnormalset;
+          value: tdynset;
+          bytes: array[0..sizeof(trtti_visibilities)-1] of byte;
         begin
           result:=[];
           sym:=search_system_type('TVISIBILITYCLASSES');
           if current_scanner.readpreprocset(tsetdef(sym.typedef),value,'RTTI') then
             begin
-              result:=prtti_visibilities(@value)^;
-              // if the set was empty we need to read the next id
-              if result=[] then
-                begin
-                  current_scanner.skipspace;
-                  current_scanner.readid
-                end;
+              value.GetBytes(bytes);
+              result:=prtti_visibilities(@bytes[0])^;
             end;
         end;
 
@@ -1603,6 +1611,10 @@ unit scandir;
               end;
             dir.options[option]:=read_rtti_options;
             options[option]:=true;
+            { reading the visibilities has read the token after them: another
+              option's name, or the end of the directive }
+            if current_scanner.preproc_token<>_ID then
+              break;
           end;
 
         { set the directive in the module }
@@ -2195,6 +2207,9 @@ unit scandir;
             exclude(current_settings.modeswitches,m_systemcodepage);
             exclude(current_settings.moduleswitches,cs_system_codepage);
             include(current_settings.moduleswitches,cs_explicit_codepage);
+            { the source code page is now this directive's, not that of a
+              UTF-8 signature, so a later m_systemcodepage replaces it }
+            current_scanner.mainfileutf8bom:=false;
           end;
       end;
 

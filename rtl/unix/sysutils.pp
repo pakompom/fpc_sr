@@ -100,6 +100,12 @@ const
 
 Function AddDisk(const path:string) : Byte;
 
+{$ifdef darwin}
+var
+  // GetAppConfigDir and GetAppConfigFile use ~/Library/Application Support and /Library/Application Support when True.
+  UseDarwinAppSupportDir : Boolean = False;
+{$endif darwin}
+
 { the following is Kylix compatibility stuff, it should be moved to a
   special compatibility unit (FK) }
   const
@@ -424,8 +430,10 @@ begin
       TryCount:=0;
       repeat
         lockres:=fpflock(Handle,lockop);
+        { save errno: Sleep might change it (nanosleep on Darwin sets it to ETIMEDOUT) }
+        lockerr:=fpgeterrno;
         // On EAGAIN, do not try indefinitely
-        if (lockres<>0) and (fpgeterrno=ESysEAGAIN) then
+        if (lockres<>0) and (lockerr=ESysEAGAIN) then
           begin
           Inc(TryCount);
           if TryCount > 30 then
@@ -434,8 +442,7 @@ begin
             Sleep(1);
           end;
       until (lockres=0) or
-            ((fpgeterrno<>ESysEIntr) and (fpgeterrno<>ESysEAGAIN));
-      lockerr:=fpgeterrno;
+            ((lockerr<>ESysEIntr) and (lockerr<>ESysEAGAIN));
       { Only return an error if locks are working and the file was already
         locked. Not if locks are simply unsupported (e.g., on Angstrom Linux
         you always get ESysNOLCK in the default configuration) }
@@ -530,7 +537,18 @@ Function FileCreate (Const FileName : RawByteString; ShareMode : Longint; Rights
 
 Var
   fd: Longint;
+  SystemFileName: RawByteString;
 begin
+  if (ShareMode and fmExclusive)<>0 then
+    begin
+    SystemFileName:=ToSingleByteFileSystemEncodedFileName(FileName);
+    repeat
+      Result:=fpOpen(pointer(SystemFileName),O_RdWr or O_Creat or O_Excl,Rights);
+    until (Result<>-1) or (fpgeterrno<>ESysEINTR);
+    if (Result>=0) and ((ShareMode and fmShareNoLocking)=0) then
+      Result:=DoFileLocking(Result,ShareMode);
+    Exit;
+    end;
   { if the file already exists and we can't open it using the requested
     ShareMode (e.g. exclusive sharing), exit immediately so that we don't
     first empty the file and then check whether we can lock this new file
@@ -808,8 +826,8 @@ begin
 end;
 
 
-{ assumes that pattern and name have the same code page }
-Function FNMatch(const Pattern,Name:string):Boolean;
+{ assumes that pattern and name have the same code page; aCaseInsensitive compares AnsiLowerCase of both }
+Function FNMatch(const Pattern,Name:string; aCaseInsensitive: Boolean):Boolean;
 Var
   LenPat,LenName : longint;
 
@@ -998,6 +1016,8 @@ Var
   end;
 
 Begin {start FNMatch}
+  if aCaseInsensitive then
+    Exit(FNMatch(AnsiLowerCase(Pattern),AnsiLowerCase(Name),false));
   LenPat:=Length(Pattern);
   LenName:=Length(Name);
   FNMatch:=DoFNMatch(1,1);
@@ -1011,6 +1031,7 @@ Type
     SearchSpec : RawbyteString;
     SearchType : Byte;        {0=normal, 1=open will close, 2=only 1 file}
     SearchAttr : Longint;     {attribute we are searching for}
+    CaseInsensitive : Boolean; {match names case-insensitively}
   End;
   PUnixFindData = ^TUnixFindData;
 
@@ -1135,7 +1156,7 @@ Begin
      Else
       Begin
         SetCodePage(FName,DefaultFileSystemCodePage,false);
-        If FNMatch(SName,FName) Then
+        If FNMatch(SName,FName,UnixFindData^.CaseInsensitive) Then
          Begin
            Found:=FindGetFileInfo(Copy(UnixFindData^.SearchSpec,1,UnixFindData^.NamePos)+FName,Rslt,Name);
            if Found then
@@ -1181,6 +1202,14 @@ Begin
     UnixFindData^.NamePos := Length(UnixFindData^.SearchSpec);
     while (UnixFindData^.NamePos>0) and (UnixFindData^.SearchSpec[UnixFindData^.NamePos]<>'/') do
       dec(UnixFindData^.NamePos);
+    UnixFindData^.CaseInsensitive:=not FileNameCaseSensitive;
+{$IF defined(DARWIN)}
+    if not UnixFindData^.CaseInsensitive then
+      if UnixFindData^.NamePos=0 then
+        UnixFindData^.CaseInsensitive:=not IsFileNameCaseSensitive(RawByteString('.'))
+      else
+        UnixFindData^.CaseInsensitive:=not IsFileNameCaseSensitive(Copy(UnixFindData^.SearchSpec,1,UnixFindData^.NamePos));
+{$ENDIF}
     Result:=InternalFindNext(Rslt,Name);
     end;
   If (Result<>0) then
@@ -1455,15 +1484,43 @@ begin
   GetEpochTime:=fptime;
 end;
 
+{$if defined(linux) and defined(FPC_LINUX_SYSCALL_TIME64) and not defined(cpu64) and not defined(FPC_USE_LIBC)}
+{ With a 32 bit time_t, fpgettimeofday reports EOVERFLOW after 2038. The
+  conversion to date and time works with int64, so read the time with
+  clock_gettime64 (FPC_LINUX_SYSCALL_TIME64 requires Linux 5.1 anyway). }
+procedure GetRealTime(out sec: int64; out usec: longint);
+var
+  kts : kernel_timespec;
+begin
+  if do_syscall(syscall_nr_clock_gettime64,TSysParam(CLOCK_REALTIME),TSysParam(@kts))<>0 then
+    begin
+      kts.tv_sec:=0;
+      kts.tv_nsec:=0;
+    end;
+  sec:=kts.tv_sec;
+  usec:=longint(kts.tv_nsec div 1000);
+end;
+{$else}
+procedure GetRealTime(out sec: int64; out usec: longint);
+var
+  tv : timeval;
+begin
+  fpgettimeofday(@tv,nil);
+  sec:=tv.tv_sec;
+  usec:=tv.tv_usec;
+end;
+{$endif}
+
 Procedure DoGetUniversalDateTime(var year, month, day, hour, min,  sec, msec, usec : word);
 
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToUniversal(tz.tv_sec,year,month,day,hour,min,sec);
-  msec:=tz.tv_usec div 1000;
-  usec:=tz.tv_usec mod 1000;
+  GetRealTime(s,us);
+  EpochToUniversal(s,year,month,day,hour,min,sec);
+  msec:=us div 1000;
+  usec:=us mod 1000;
 end;
 
 // Now, adjusted to local time.
@@ -1471,12 +1528,13 @@ end;
 Procedure DoGetLocalDateTime(var year, month, day, hour, min,  sec, msec, usec : word);
 
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToLocal(tz.tv_sec,year,month,day,hour,min,sec);
-  msec:=tz.tv_usec div 1000;
-  usec:=tz.tv_usec mod 1000;
+  GetRealTime(s,us);
+  EpochToLocal(s,year,month,day,hour,min,sec);
+  msec:=us div 1000;
+  usec:=us mod 1000;
 end;
 
 procedure GetTime(var hour,min,sec,msec,usec:word);
@@ -1823,13 +1881,37 @@ end;
 
 {$endif android}
 
-Function GetAppConfigDir(Global : Boolean) : String;
+// The base directory of GetAppConfigDir and GetAppConfigFile, ending with PathDelim.
+Function AppConfigBaseDir(Global : Boolean) : String;
 
 begin
+{$ifdef darwin}
+  if UseDarwinAppSupportDir then
+    begin
+    if Global then
+      Result:='/Library/Application Support/'
+    else
+      begin
+      Result:=GetEnvironmentVariable('XDG_CONFIG_HOME');
+      if Result='' then
+        Result:=GetHomeDir+'Library/Application Support/'
+      else
+        Result:=IncludeTrailingPathDelimiter(Result);
+      end;
+    exit;
+    end;
+{$endif darwin}
   If Global then
     Result:=IncludeTrailingPathDelimiter(SysConfigDir)
   else
     Result:=IncludeTrailingPathDelimiter(XdgConfigHome);
+end;
+
+
+Function GetAppConfigDir(Global : Boolean) : String;
+
+begin
+  Result:=AppConfigBaseDir(Global);
 {$ifdef android}
   if _HasPackageDataDir then
     exit;
@@ -1842,10 +1924,7 @@ end;
 Function GetAppConfigFile(Global : Boolean; SubDir : Boolean) : String;
 
 begin
-  If Global then
-    Result:=IncludeTrailingPathDelimiter(SysConfigDir)
-  else
-    Result:=IncludeTrailingPathDelimiter(XdgConfigHome);
+  Result:=AppConfigBaseDir(Global);
 {$ifdef android}
   if _HasPackageDataDir then
     begin

@@ -254,11 +254,15 @@ interface
 
       TTCInitItem = class(TLinkedListItem)
         sym: tsym;
-        offset: aint;
+        { label and type of the data the offset is in, if that is not sym
+          itself (the elements of a dynamic array constant) }
+        baselabel: TAsmSymbol;
+        basedef: TDef;
+        offset: asizeint;
         datalabel: TAsmSymbol;
         datadef: TDef;
         dataoffset: aint;
-        constructor Create(asym: tsym; aoffset: aint; alabel: TAsmSymbol; alabeldef: tdef; adataoffset: aint = 0);
+        constructor Create(asym: tsym; abaselabel: TAsmSymbol; abasedef: tdef; aoffset: asizeint; alabel: TAsmSymbol; alabeldef: tdef; adataoffset: aint = 0);
       end;
 
     var
@@ -361,10 +365,12 @@ implementation
 *****************************************************************************}
 
 
-    constructor TTCInitItem.Create(asym: tsym; aoffset: aint; alabel: TAsmSymbol; alabeldef: tdef; adataoffset: aint);
+    constructor TTCInitItem.Create(asym: tsym; abaselabel: TAsmSymbol; abasedef: tdef; aoffset: asizeint; alabel: TAsmSymbol; alabeldef: tdef; adataoffset: aint);
       begin
         inherited Create;
         sym:=asym;
+        baselabel:=abaselabel;
+        basedef:=abasedef;
         offset:=aoffset;
         datalabel:=alabel;
         datadef:=alabeldef;

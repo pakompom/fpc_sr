@@ -34,6 +34,51 @@ begin
     Result:=VAR_EXCEPTION;
 end;
 
+
+procedure DispatchGetDefaultValue(var aDest: TVarData; const aSource: TVarData);
+
+const
+  DISPID_VALUE = 0;
+  DISPATCH_PROPERTYGET = 2;
+type
+  TNoDispParams = record
+    rgvarg, rgdispidNamedArgs: Pointer;
+    cArgs, cNamedArgs: LongWord;
+  end;
+var
+  lDisp: Pointer;
+  lParams: TNoDispParams;
+begin
+  if (aSource.vType and varByRef) <> 0 then
+    lDisp := PPointer(aSource.vPointer)^
+  else
+    lDisp := aSource.vDispatch;
+  if lDisp = nil then
+    VariantTypeMismatch(aSource.vType, varVariant);
+  FillChar(lParams, SizeOf(lParams), 0);
+  if IDispatch(lDisp).Invoke(DISPID_VALUE, GUID_NULL, VAR_LOCALE_USER_DEFAULT,
+    DISPATCH_PROPERTYGET, lParams, @aDest, nil, nil) <> S_OK then
+    VariantTypeMismatch(aSource.vType, varVariant);
+end;
+
+
+// Puts the default value of a varDispatch aSource in aValue; false for other sources.
+function DispatchValue(const aSource: TVarData; out aValue: TVarData): Boolean;
+
+begin
+  Result := Assigned(VarDispValueProc)
+    and ((aSource.vType = varDispatch) or (aSource.vType = varDispatch or varByRef));
+  if not Result then
+    Exit;
+  FillChar(aValue, SizeOf(aValue), 0);
+  VarDispValueProc(aValue, aSource);
+  if (aValue.vType and varTypeMask) = varDispatch then
+  begin
+    VarClearProc(aValue);
+    VariantTypeMismatch(aSource.vType, varVariant);
+  end;
+end;
+
 { ---------------------------------------------------------------------
     OS-independent functions not present in Windows
   ---------------------------------------------------------------------}
@@ -68,7 +113,16 @@ begin
 end;
 
 Function VariantToSmallInt(const VargSrc : TVarData) : SmallInt;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToSmallInt(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToSmallInt', VargSrc);
   end; {$ENDIF}
@@ -102,7 +156,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := smallint(PInteger(vPointer)^);
+        varInteger  : Result := smallint(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := smallint(Round(PSingle(vPointer)^));
         varDouble   : Result := smallint(Round(PDouble(vPointer)^));
@@ -162,7 +216,16 @@ begin
 end;
 
 Function VariantToShortInt(const VargSrc : TVarData) : ShortInt;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToShortInt(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToShortInt', VargSrc);
   end; {$ENDIF}
@@ -196,7 +259,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := shortint(PSmallInt(vPointer)^);
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := shortint(PInteger(vPointer)^);
+        varInteger  : Result := shortint(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := shortint(Round(PSingle(vPointer)^));
         varDouble   : Result := shortint(Round(PDouble(vPointer)^));
@@ -256,7 +319,16 @@ begin
 end;
 
 Function VariantToLongInt(const VargSrc : TVarData) : LongInt;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToLongInt(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToLongInt', VargSrc);
   end; {$ENDIF}
@@ -290,7 +362,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
         varSingle   : Result := longint(Round(PSingle(vPointer)^));
         varDouble   : Result := longint(Round(PDouble(vPointer)^));
@@ -350,7 +422,16 @@ begin
 end;
 
 Function VariantToCardinal(const VargSrc : TVarData) : Cardinal;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToCardinal(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToCardinal', VargSrc);
   end; {$ENDIF}
@@ -384,7 +465,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := cardinal(PSmallInt(vPointer)^);
         varShortInt : Result := cardinal(PShortInt(vPointer)^);
-        varInteger  : Result := cardinal(PInteger(vPointer)^);
+        varInteger  : Result := cardinal(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := cardinal(Round(PSingle(vPointer)^));
         varDouble   : Result := cardinal(Round(PDouble(vPointer)^));
@@ -484,7 +565,16 @@ end;
 
 
 Function VariantToSingle(const VargSrc : TVarData) : Single;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToSingle(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToSingle', VargSrc);
   end; {$ENDIF}
@@ -516,7 +606,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -595,7 +685,16 @@ begin
 end;
 
 Function VariantToDouble(const VargSrc : TVarData) : Double;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToDouble(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToDouble', VargSrc);
   end; {$ENDIF}
@@ -627,7 +726,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -710,8 +809,66 @@ begin
     VariantTypeMismatch(varUString, varCurrency);
 end;
 
-Function VariantToCurrency(const VargSrc : TVarData) : Currency;
+{ A value out of Currency's range is refused with this code: Variants turns it
+  into EVariantOverflowError, which is declared there. }
+Procedure VariantCurrencyOverflow;
 begin
+  Raise EVariantError.CreateCode(VAR_OVERFLOW);
+end;
+
+Function Int64ToCurrency(Value: Int64): Currency;
+begin
+  if (Value > 922337203685477) or (Value < -922337203685477) then
+    VariantCurrencyOverflow;
+  Result := Value;
+end;
+
+Function QWordToCurrency(Value: QWord): Currency;
+begin
+  if Value > 922337203685477 then
+    VariantCurrencyOverflow;
+  Result := Int64(Value);
+end;
+
+{$ifndef FPUNONE}
+Function FloatToCurrency(Value: Double): Currency;
+const
+  { the first double whose value does not fit; MaxCurrency cannot say so: a
+    comparison with it can convert the double to a currency first, and without
+    an extended type it holds no fraction }
+  FirstOutOfRange: Double = 922337203685477.625;
+  ScaledLimit: Double = 9223372036854775808.0;
+var
+  { the product as the conversion below forms it: the x87 at its default
+    precision keeps it unrounded, elsewhere it is a double }
+  Scaled: Extended;
+begin
+  { a NaN fails every comparison, so it is refused by its bits, as an infinity
+    is }
+  if TDoubleRec(Value).Exp = 2047 then
+    VariantCurrencyOverflow;
+  if (Value >= FirstOutOfRange) or (Value <= -FirstOutOfRange) then
+    VariantCurrencyOverflow;
+  { under a directed rounding mode the scaling can round to 2^63, which no
+    currency holds; -2^63 is the lowest one }
+  Scaled := Value * 10000.0;
+  if (Scaled >= ScaledLimit) or (Scaled < -ScaledLimit) then
+    VariantCurrencyOverflow;
+  Result := Value;
+end;
+{$endif}
+
+Function VariantToCurrency(const VargSrc : TVarData) : Currency;
+var
+  lValue: TVarData;
+begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToCurrency(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToCurrency', VargSrc);
   end; {$ENDIF}
@@ -724,21 +881,9 @@ begin
         varShortInt : Result := vShortInt;
         varInteger  : Result := vInteger;
 {$ifndef FPUNONE}
-        varSingle   : begin
-          if (vSingle > MaxCurrency) or (vSingle < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := vSingle;
-        end;
-        varDouble   : begin
-          if (vDouble > MaxCurrency) or (vDouble < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := vDouble;
-        end;
-        varDate     : begin
-          if (vDate > MaxCurrency) or (vDate < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := vDate;
-        end;
+        varSingle   : Result := FloatToCurrency(vSingle);
+        varDouble   : Result := FloatToCurrency(vDouble);
+        varDate     : Result := FloatToCurrency(vDate);
 {$endif}
         varCurrency : Result := vCurrency;
         varBoolean  : Result := SmallInt(vBoolean);
@@ -746,8 +891,8 @@ begin
         varByte     : Result := vByte;
         varWord     : Result := vWord;
         varLongWord : Result := vLongWord;
-        varInt64    : Result := vInt64;
-        varQword    : Result := currency(vQWord);
+        varInt64    : Result := Int64ToCurrency(vInt64);
+        varQword    : Result := QWordToCurrency(vQWord);
         varOleStr   : Result := WStrToCurrency(vOleStr);
         varString   : Result := LStrToCurrency(vString);
         varUString  : Result := UStrToCurrency(vString);
@@ -757,23 +902,11 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
-        varSingle   : begin
-          if (PSingle(vPointer)^ > MaxCurrency) or (PSingle(vPointer)^ < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := PSingle(vPointer)^;
-        end;
-        varDouble   : begin
-          if (PDouble(vPointer)^ > MaxCurrency) or (PDouble(vPointer)^ < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := PDouble(vPointer)^;
-        end;
-        varDate     : begin
-          if (PDate(vPointer)^ > MaxCurrency) or (PDate(vPointer)^ < MinCurrency) then
-            VariantTypeMismatch(vType, varCurrency);
-          Result := PDate(vPointer)^;
-        end;
+        varSingle   : Result := FloatToCurrency(PSingle(vPointer)^);
+        varDouble   : Result := FloatToCurrency(PDouble(vPointer)^);
+        varDate     : Result := FloatToCurrency(PDate(vPointer)^);
 {$endif}
         varCurrency : Result := PCurrency(vPointer)^;
         varBoolean  : Result := SmallInt(PWordBool(vPointer)^);
@@ -781,8 +914,8 @@ begin
         varByte     : Result := PByte(vPointer)^;
         varWord     : Result := PWord(vPointer)^;
         varLongWord : Result := PLongWord(vPointer)^;
-        varInt64    : Result := PInt64(vPointer)^;
-        varQword    : Result := currency(PQWord(vPointer)^);
+        varInt64    : Result := Int64ToCurrency(PInt64(vPointer)^);
+        varQword    : Result := QWordToCurrency(PQWord(vPointer)^);
         varOleStr   : Result := WStrToCurrency(PPointer(vPointer)^);
         varString   : Result := LStrToCurrency(PPointer(vPointer)^);
         varUString  : Result := UStrToCurrency(PPointer(vPointer)^);
@@ -826,7 +959,16 @@ begin
 end;
 
 Function VariantToDate(const VargSrc : TVarData) : TDateTime;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToDate(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToDate', VargSrc);
   end; {$ENDIF}
@@ -858,7 +1000,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -911,7 +1053,16 @@ begin
 end;
 
 Function VariantToBoolean(const VargSrc : TVarData) : Boolean;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToBoolean(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToBoolean', VargSrc);
   end; {$ENDIF}
@@ -945,7 +1096,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^ <> 0;
         varShortInt : Result := PShortInt(vPointer)^ <> 0;
-        varInteger  : Result := PInteger(vPointer)^ <> 0;
+        varInteger  : Result := PLongInt(vPointer)^ <> 0;
 {$ifndef FPUNONE}
         varSingle   : Result := PSingle(vPointer)^ <> 0;
         varDouble   : Result := PDouble(vPointer)^ <> 0;
@@ -1005,7 +1156,16 @@ begin
 end;
 
 Function VariantToByte(const VargSrc : TVarData) : Byte;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToByte(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToByte', VargSrc);
   end; {$ENDIF}
@@ -1039,7 +1199,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := byte(PSmallInt(vPointer)^);
         varShortInt : Result := byte(PShortInt(vPointer)^);
-        varInteger  : Result := byte(PInteger(vPointer)^);
+        varInteger  : Result := byte(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := byte(Round(PSingle(vPointer)^));
         varDouble   : Result := byte(Round(PDouble(vPointer)^));
@@ -1099,7 +1259,16 @@ begin
 end;
 
 Function VariantToInt64(const VargSrc : TVarData) : Int64;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToInt64(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToInt64', VargSrc);
   end; {$ENDIF}
@@ -1133,7 +1302,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
         varSingle   : Result := Round(PSingle(vPointer)^);
         varDouble   : Result := Round(PDouble(vPointer)^);
@@ -1146,7 +1315,7 @@ begin
         varWord     : Result := PWord(vPointer)^;
         varLongWord : Result := PLongWord(vPointer)^;
         varInt64    : Result := PInt64(vPointer)^;
-        varQword    : Result := PQWord(vPointer)^;
+        varQword    : Result := int64(PQWord(vPointer)^);
         varOleStr   : Result := WStrToInt64(PPointer(vPointer)^);
         varString   : Result := LStrToInt64(PPointer(vPointer)^);
         varUString  : Result := UStrToInt64(PPointer(vPointer)^);
@@ -1193,7 +1362,16 @@ begin
 end;
 
 Function VariantToQWord(const VargSrc : TVarData) : QWord;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToQWord(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToQWord', VargSrc);
   end; {$ENDIF}
@@ -1227,7 +1405,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := qword(PSmallInt(vPointer)^);
         varShortInt : Result := qword(PShortInt(vPointer)^);
-        varInteger  : Result := qword(PInteger(vPointer)^);
+        varInteger  : Result := qword(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := qword(Round(PSingle(vPointer)^));
         varDouble   : Result := qword(Round(PDouble(vPointer)^));
@@ -1268,7 +1446,16 @@ end;
 {--- WideString ---}
 
 Function VariantToWideString(const VargSrc : TVarData) : WideString;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToWideString(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToWideString', VargSrc);
   end; {$ENDIF}
@@ -1302,7 +1489,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1335,7 +1522,16 @@ end;
 {--- AnsiString ---}
 
 Function VariantToAnsiString(const VargSrc : TVarData) : AnsiString;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToAnsiString(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToAnsiString', VargSrc);
   end; {$ENDIF}
@@ -1369,7 +1565,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1401,7 +1597,16 @@ end;
 
 
 Function VariantToUnicodeString(const VargSrc : TVarData) : UnicodeString;
+var
+  lValue: TVarData;
 begin
+  if DispatchValue(VargSrc, lValue) then
+    try
+      Exit(VariantToUnicodeString(lValue));
+    finally
+      VarClearProc(lValue);
+    end;
+
   {$IFDEF DEBUG_VARUTILS} if __DEBUG_VARUTILS then begin
   DumpVariant('VariantToUnicodeString', VargSrc);
   end; {$ENDIF}
@@ -1435,7 +1640,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1613,7 +1818,7 @@ begin
         varString               : Write(F, AnsiString(vString));
         varNull     or varByRef : Write(F, 'Null');
         varSmallInt or varByRef : Write(F, PSmallInt(vPointer)^);
-        varInteger  or varByRef : Write(F, PInteger(vPointer)^);
+        varInteger  or varByRef : Write(F, PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   or varByRef : Write(F, PSingle(vPointer)^);
         varDouble   or varByRef : Write(F, PDouble(vPointer)^);

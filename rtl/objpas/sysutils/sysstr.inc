@@ -91,39 +91,11 @@ begin
   Result:=AnsiChar(B) in LeadBytes;
 end;
 
-Function InternalChangeCase(Const S : AnsiString; const Chars: TSysCharSet; const Adjustment: Longint): AnsiString;
-  var
-    i : Integer;
-    P : PAnsiChar;
-    Unique : Boolean;
-  begin
-    Result := S;
-    if Result='' then
-      exit;
-    Unique:=false;
-    P:=PAnsiChar(Result);
-    for i:=1 to Length(Result) do
-      begin
-        if CharInSet(P^,Chars) then
-          begin
-            if not Unique then
-              begin
-                UniqueString(Result);
-                p:=@Result[i];
-                Unique:=true;
-              end;
-            P^:=AnsiChar(Ord(P^)+Adjustment);
-          end;
-        Inc(P);
-      end;
-  end;
-
-
 {   UpperCase returns a copy of S where all lowercase characters ( from a to z )
     have been converted to uppercase   }
 Function UpperCase(Const S : AnsiString) : AnsiString;
   begin
-    Result:=InternalChangeCase(S,['a'..'z'],-32);
+    Result:=System.UpCase(S);
   end;
 
 
@@ -139,7 +111,7 @@ function UpperCase(const s: ansistring; LocaleOptions: TLocaleOptions): ansistri
     have been converted to lowercase  }
 Function Lowercase(Const S : AnsiString) : AnsiString;
   begin
-    Result:=InternalChangeCase(S,['A'..'Z'],32);
+    Result:=System.LowerCase(S);
   end;
 
 
@@ -573,29 +545,52 @@ begin
 end ;
 
 
+{ Where Char is a WideChar, the four routines below use the widestring manager's Unicode entries: passing the text to
+  its AnsiString entries first converts it to the system code page and loses what that cannot hold. A Unicode RTL
+  therefore needs a widestring manager for them, as for its other Unicode routines. }
+{$if SIZEOF(Char)=2}
+  {$define SYSUTILS_ANSI_TEXT_UNICODE}
+{$endif}
+
 function AnsiUpperCase(const s: string): string;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=UnicodeUpperCase(s);
+{$else}
     result:=widestringmanager.UpperAnsiStringProc(s);
+{$endif}
   end;
 
 
 function AnsiLowerCase(const s: string): string;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=UnicodeLowerCase(s);
+{$else}
     result:=widestringmanager.LowerAnsiStringProc(s);
+{$endif}
   end;
 
 
 function AnsiCompareStr(const S1, S2: string): integer;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
     // CAPSIZEINT is no-op if Sizeof(Sizeint)<=SizeOF(Integer)
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=CAPSIZEINT(UnicodeCompareStr(s1,s2));
+{$else}
     result:=CAPSIZEINT(widestringmanager.CompareStrAnsiStringProc(s1,s2));
+{$endif}
   end;
 
 
 function AnsiCompareText(const S1, S2: string): integer;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
     // CAPSIZEINT is no-op if Sizeof(Sizeint)<=SizeOF(Integer)
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=CAPSIZEINT(UnicodeCompareText(s1,s2));
+{$else}
     result:=CAPSIZEINT(widestringmanager.CompareTextAnsiStringProc(s1,s2));
+{$endif}
   end;
 
 
@@ -1179,6 +1174,27 @@ begin
  end;
 end;
 
+function CodePointDisplayWidth(const aText: UnicodeString; aMaxWidth: SizeInt; out aWidth: SizeInt): SizeInt;
+
+var
+  lLen : SizeInt;
+
+begin
+  Result:=0;
+  aWidth:=0;
+  lLen:=Length(aText);
+  while (Result<lLen) and ((aMaxWidth<0) or (aWidth<aMaxWidth)) do
+    begin
+    if (aText[Result+1]>=#$D800) and (aText[Result+1]<=#$DBFF) and (Result+1<lLen)
+       and (aText[Result+2]>=#$DC00) and (aText[Result+2]<=#$DFFF) then
+      Inc(Result,2)
+    else
+      Inc(Result);
+    Inc(aWidth);
+    end;
+end;
+
+
 { we've no templates, but with includes we can simulate this :) }
 
 {$macro on}
@@ -1298,6 +1314,58 @@ end;
 
 {$ifndef FPUNONE}
 
+// Returns true when S, after leading spaces and a sign, starts like a number instead of an Inf or Nan text
+Function IsNumericFloatText(const S: String): Boolean;
+
+Var
+  I: Integer;
+
+Begin
+  I:=1;
+  While (I<=Length(S)) and (S[I]=' ') do
+    Inc(I);
+  If (I<=Length(S)) and ((S[I]='+') or (S[I]='-')) then
+    Inc(I);
+  Result:=(I<=Length(S)) and (((S[I]>='0') and (S[I]<='9')) or (S[I]='.') or (S[I]='E') or (S[I]='e'));
+End;
+
+
+{$IF SIZEOF(CHAR)=2}
+// Returns true when S, after leading spaces and a sign, starts like a number instead of an Inf or Nan text
+Function IsNumericFloatText(const S: AnsiString): Boolean;
+
+Var
+  I: Integer;
+
+Begin
+  I:=1;
+  While (I<=Length(S)) and (S[I]=' ') do
+    Inc(I);
+  If (I<=Length(S)) and ((S[I]='+') or (S[I]='-')) then
+    Inc(I);
+  Result:=(I<=Length(S)) and (((S[I]>='0') and (S[I]<='9')) or (S[I]='.') or (S[I]='E') or (S[I]='e'));
+End;
+{$ENDIF}
+
+
+// Returns true when Value of type ValueType holds an infinity
+Function IsInfiniteFloat(const Value; ValueType: TFloatValue): Boolean;
+
+Begin
+  case ValueType of
+    fvExtended:
+      Result:=Extended(Value).IsInfinity;
+    fvDouble,
+    fvReal:
+      Result:=Double(Value).IsInfinity;
+    fvSingle:
+      Result:=Single(Value).IsInfinity;
+  else
+    Result:=False;
+  end;
+End;
+
+
 Function InternalTextToFloat(S: String; Out Value; ValueType: TFloatValue;
   Const FormatSettings: TFormatSettings): Boolean;
 
@@ -1352,7 +1420,7 @@ Begin
   except
     E:=1;
   end;
-  Result:=(E=0);
+  Result:=(E=0) and not (IsInfiniteFloat(Value,ValueType) and IsNumericFloatText(S));
 End;
 
 Function InternalTextToFloat(S: String; Out Value: Extended;
@@ -1394,7 +1462,7 @@ Begin
   except
     E:=1;
   end;
-  Result:=(E=0);
+  Result:=(E=0) and not (Value.IsInfinity and IsNumericFloatText(S));
 End;
 
 {$IF SIZEOF(CHAR)=2}
@@ -1456,7 +1524,7 @@ Begin
   except
     E:=1;
   end;
-  Result:=(E=0);
+  Result:=(E=0) and not (IsInfiniteFloat(Value,ValueType) and IsNumericFloatText(S));
 End;
 {$ENDIF}
 
@@ -1552,6 +1620,18 @@ const
   maxdigits = 15;
 {$endif}
 
+// Returns the largest number of significant digits FloatToStrF produces for ValueType
+Function MaxFloatPrecision(ValueType: TFloatValue): Integer;
+
+begin
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+  if ValueType=fvExtended then
+    Exit(21);
+{$endif}
+  Result:=17;
+end;
+
+
 Function FloatToStrFIntl(const Value; format: TFloatFormat; Precision, Digits: Integer; ValueType: TFloatValue; Const FormatSettings: TFormatSettings): String;
 Var
   P, PE, Q, Exponent: Integer;
@@ -1592,7 +1672,10 @@ Begin
           fvCurrency:
               If (Precision = -1) Or (Precision > 19) Then Precision := 19;
           else
-              If (Precision = -1) Or (Precision > maxdigits) Then Precision := maxdigits;
+              If (Precision = -1) Then
+                Precision := maxdigits
+              Else If (Precision > MaxFloatPrecision(ValueType)) Then
+                Precision := MaxFloatPrecision(ValueType);
         end;
         { First convert to scientific format, with correct precision }
         case ValueType of
@@ -1687,7 +1770,10 @@ Begin
     ffExponent:
 
       Begin
-        If (Precision = -1) Or (Precision > maxdigits) Then Precision := maxdigits;
+        If (Precision = -1) Then
+          Precision := maxdigits
+        Else If (Precision > MaxFloatPrecision(ValueType)) Then
+          Precision := MaxFloatPrecision(ValueType);
         case ValueType of
           fvDouble:
             Str(Double(Extended(Aligned(Value))):Precision+7, Result);
@@ -2321,18 +2407,22 @@ var
   InfNan: string[3];
   Error, N, L, Start, C: Integer;
   GotNonZeroBeforeDot, BeforeDot : boolean;
-
+  ValueAsCur: Currency absolute Value;
 begin
   case ValueType of
     fvExtended:
-      Str(Extended(Value):25, Buffer);
+      if Precision>17 then
+        // 19 significant digits
+        Str(Extended(Value):27, Buffer)
+      else
+        Str(Extended(Value):25, Buffer);
     fvDouble,
     fvReal:
       Str(Double(Value):23, Buffer);
     fvSingle:
       Str(Single(Value):16, Buffer);
     fvCurrency:
-      Str(Currency(Value):25, Buffer);
+      Str(ValueAsCur:25, Buffer);
     fvComp:
       Str(Currency(Value):23, Buffer);
   end;
@@ -2402,8 +2492,8 @@ begin
     N := Decimals + Result.Exponent
   Else
     N := Precision;
-  if N >= L Then
-    N := L-1;
+  if N > L Then
+    N := L;
   if N = 0 Then
     begin
       if Result.Digits[0] >= '5' Then
@@ -2417,7 +2507,7 @@ begin
     end  //N=0
   Else if N > 0 Then
     begin
-      if Result.Digits[N] >= '5' Then
+      if (N < L) and (Result.Digits[N] >= '5') Then
         begin
           Repeat
             Result.Digits[N] := #0;
@@ -2432,7 +2522,10 @@ begin
         end
       Else
         begin
-          Result.Digits[N] := '0';
+          if N = L then
+            Dec(N)
+          else
+            Result.Digits[N] := '0';
           While (N > -1) And (Result.Digits[N] = '0') Do
             begin
               Result.Digits[N] := #0;
@@ -2475,8 +2568,13 @@ begin
 end;
 
 Function FormatCurr(const Format: string; Value: Currency; Const FormatSettings: TFormatSettings): string;
-begin
-  Result := FormatFloat(Format, Value,FormatSettings);
+Var
+  buf : Array[0..1024] of Char;
+  Len: Integer;
+
+Begin
+  Len:=IntFloatToTextFmt(PChar(@Buf[0]),Value,fvCurrency,PChar(Format),FormatSettings);
+  SetString(Result,PChar(@Buf[0]),Len);
 end;
 
 function FormatCurr(const Format: string; Value: Currency): string;
@@ -2556,6 +2654,19 @@ end;
 {$define SRPCHAR:=PAnsiChar}
 {$define SRCHAR:=AnsiChar}
 
+{$if sizeof(SizeInt)>sizeof(Integer)}
+// Returns aCount limited to the Integer range
+Function ReplaceCountToInteger(aCount: SizeInt): Integer; inline;
+
+begin
+  if aCount>High(Integer) then
+    Result:=High(Integer)
+  else
+    Result:=aCount;
+end;
+{$endif}
+
+
 Function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags): Ansistring;
 
 Var
@@ -2565,9 +2676,26 @@ begin
   Result:=StringReplace(S,OldPattern,NewPattern,Flags,C);
 end;
 
+{$if sizeof(SizeInt)>sizeof(Integer)}
+function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags; Out aCount : SizeInt): Ansistring;
+
+{$i syssr.inc}
+
+
+function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags; Out aCount : Integer): Ansistring;
+
+Var
+  C : SizeInt;
+
+begin
+  Result:=StringReplace(S,OldPattern,NewPattern,Flags,C);
+  aCount:=ReplaceCountToInteger(C);
+end;
+{$else}
 function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags; Out aCount : Integer): Ansistring;
 
 {$i syssr.inc}
+{$endif}
 
 {$undef INSTRINGREPLACE}
 {$undef SRString}
@@ -2734,7 +2862,8 @@ Var
   L : String;
   C,LQ,BC : AnsiChar;
   P,BLen,Len : Integer;
-  HB,IBC : Boolean;
+  lLastBreak,lCut : Integer;
+  HB : Boolean;
 
 begin
   Result:='';
@@ -2750,30 +2879,40 @@ begin
     P:=1;
     LQ:=#0;
     HB:=False;
-    IBC:=False;
-    While ((P<=Len) and ((P<=MaxCol) or not IBC)) and ((LQ<>#0) or Not HB) do
+    lLastBreak:=0;
+    lCut:=0;
+    While (P<=Len) and (lCut=0) and ((LQ<>#0) or Not HB) do
       begin
       C:=L[P];
       If (C=LQ) then
         LQ:=#0
-      else If (C in Quotes) then
+      else If (LQ=#0) and (C in Quotes) then
         LQ:=C;
       If (LQ<>#0) then
         Inc(P)
       else
         begin
-        HB:=((C=BC) and (BreakStr=Copy(L,P,BLen)));
+        HB:=(BLen>0) and (C=BC) and (BreakStr=Copy(L,P,BLen));
         If HB then
           Inc(P,Blen)
         else
           begin
-          If (P>=MaxCol) then
-            IBC:=C in BreakChars;
+          // Cut after the last break character within MaxCol, else after the first one beyond it; never after the first character
+          If (P>MaxCol) and (lLastBreak>0) then
+            lCut:=lLastBreak
+          else If (P>1) and (C in BreakChars) then
+            begin
+            If (P<=MaxCol) then
+              lLastBreak:=P
+            else
+              lCut:=P;
+            end;
           Inc(P);
           end;
         end;
-//      Writeln('"',C,'" : IBC : ',IBC,' HB  : ',HB,' LQ  : ',LQ,' P>MaxCol : ',P>MaxCol);
       end;
+    If (lCut>0) then
+      P:=lCut+1;
     Result:=Result+Copy(L,1,P-1);
     Delete(L,1,P-1);
     Len:=Length(L);
@@ -2851,7 +2990,7 @@ const
 
 {$endif FPC_NOGENERICANSIROUTINES}
 
-function sscanf(const s: string; const fmt : string;const Pointers : array of Pointer) : Integer;
+function sscanf(const s: string; const fmt : string;const Pointers : array of Pointer) : SizeInt;
   var
     i,j,n,m : SizeInt;
     s1      : string;
@@ -2884,6 +3023,9 @@ function sscanf(const s: string; const fmt : string;const Pointers : array of Po
           inc(n);
         end;
       Result := Length(s1);
+      { a sign without digits is no number }
+      if (Result=1) and (s1[1] in ['+','-']) then
+        Result:=0;
     end;
 
 
@@ -2918,47 +3060,53 @@ function sscanf(const s: string; const fmt : string;const Pointers : array of Po
 
   function ScanStr(c : AnsiChar) : Boolean;
     begin
-      while (Length(s) > n) and (s[n] <> c) do
+      Result := (n <= Length(s)) and (s[n] = c);
+      if Result then
         inc(n);
-      inc(n);
-      If (n <= Length(s)) then
-        Result := True
-      else
-        Result := False;
     end;
 
 
   function GetFmt : Integer;
     begin
       Result := -1;
-      while true do
+      while (m <= Length(fmt)) do
         begin
-
-          while (Length(fmt) > m) and (fmt[m] = ' ') do
-            inc(m);
-
-          if (m >= Length(fmt)) then
-            break;
+          { whitespace in the format matches any amount of whitespace in the input }
+          if (fmt[m] = ' ') then
+            begin
+              while (m <= Length(fmt)) and (fmt[m] = ' ') do
+                inc(m);
+              while (n <= Length(s)) and (s[n] = ' ') do
+                inc(n);
+              continue;
+            end;
 
           if (fmt[m] = '%') then
             begin
               inc(m);
-              case fmt[m] of
-                'd':
-                  Result:=vtInteger;
+              if (m > Length(fmt)) then
+                raise EFormatError.CreateFmt(SInvalidFormat,[fmt]);
+              if (fmt[m] <> '%') then
+                begin
+                  case fmt[m] of
+                    'd':
+                      Result:=vtInteger;
+                    'u':
+                      Result:=vtQWord;
 {$ifndef FPUNONE}
-                'f':
-                  Result:=vtExtended;
+                    'f':
+                      Result:=vtExtended;
 {$endif}
-                's':
-                  Result:=vtString;
-                'c':
-                  Result:=vtChar;
-                else
-                  raise EFormatError.CreateFmt(SInvalidFormat,[fmt]);
-              end;
-              inc(m);
-              break;
+                    's':
+                      Result:=vtString;
+                    'c':
+                      Result:=vtChar;
+                    else
+                      raise EFormatError.CreateFmt(SInvalidFormat,[fmt]);
+                  end;
+                  inc(m);
+                  break;
+                end;
             end;
 
           if not(ScanStr(fmt[m])) then
@@ -2989,9 +3137,21 @@ function sscanf(const s: string; const fmt : string;const Pointers : array of Po
 
             end;
 
+          { %u }
+          vtQWord :
+            begin
+              if GetInt(true)>0 then
+                begin
+                  pLongWord(Pointers[i])^:=StrToDWord(s1);
+                  inc(Result);
+                end
+              else
+                break;
+            end;
+
           vtchar :
             begin
-              if Length(s)>n then
+              if Length(s)>=n then
                 begin
                   PChar(Pointers[i])^:=s[n];
                   inc(n);

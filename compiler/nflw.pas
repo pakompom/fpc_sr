@@ -62,6 +62,10 @@ interface
        tloopnode = class(tbinarynode)
           t1,t2 : tnode;
           loopflags : tloopflags;
+          { this is a dummy node used by the dfa to store life information for the end of
+            an iteration of a for or repeat loop: the end of the body and continue statements
+            have it as successor }
+          loopiteration : tnode;
           constructor create(tt : tnodetype;l,r,_t1,_t2 : tnode);virtual;
           destructor destroy;override;
           function dogetcopy : tnode;override;
@@ -106,15 +110,8 @@ interface
        tifnodeclass = class of tifnode;
 
        tfornode = class(tloopnode)
-          { if count isn't divisible by unrolls then
-            the for loop must jump to this label to get the correct
-            number of executions }
-          entrylabel,
-          { this is a dummy node used by the dfa to store life information for the loop iteration }
-          loopiteration : tnode;
           loopvar_notid:cardinal;
           constructor create(l,r,_t1,_t2 : tnode;back : boolean);virtual;reintroduce;
-          destructor destroy;override;
           function pass_typecheck:tnode;override;
           function pass_1 : tnode;override;
           function makewhileloop : tnode;
@@ -1032,7 +1029,7 @@ implementation
                         (hloopvar.resultdef.typ in [enumdef,orddef]) and
                         arrayconstructor_can_be_set(expr) then
                       begin
-                        expr:=arrayconstructor_to_set(expr,false);
+                        expr:=arrayconstructor_to_set(expr,false,hloopvar.resultdef);
                         typecheckpass(expr);
                       end;
                     case expr.resultdef.typ of
@@ -1103,6 +1100,8 @@ implementation
          t1 := nil;
          t2.free;
          t2 := nil;
+         loopiteration.free;
+         loopiteration := nil;
          inherited destroy;
       end;
 
@@ -1371,13 +1370,19 @@ implementation
         p: tnode;
       begin
         result:=nil;
-        { convert while i>0 do ... dec(i); to if i>0 then repeat ... dec(i) until i=0; ? }
+        { convert while i>0 do ... dec(i); to if i>0 then repeat ... dec(i) until i<=0; ?
+          the latch is the negation of the loop's own test: i=0 would end the
+          loop as i>0 does only while i is never below 0 there, which neither the
+          body (it may change i otherwise) nor a jump into it guarantees }
         if (cs_opt_level2 in current_settings.optimizerswitches) and
           { while loop? }
           (lnf_testatbegin in loopflags) and not(lnf_checknegate in loopflags) then
           begin
-            if ((left.nodetype=gtn) and (taddnode(left).left.nodetype=loadn) and is_constintnode(taddnode(left).right) and
-              (tordconstnode(taddnode(left).right).value=0)) then
+            { the latch tests the condition again, so like the rotation below
+              this costs size }
+            if not(cs_opt_size in current_settings.optimizerswitches) and
+              (left.nodetype=gtn) and (taddnode(left).left.nodetype=loadn) and is_constintnode(taddnode(left).right) and
+              (tordconstnode(taddnode(left).right).value=0) then
               begin
                 p:=GetLastStatement(right);
                 if assigned(p) and (p.nodetype=inlinen) and (tinlinenode(p).inlinenumber=in_dec_x) and
@@ -1387,7 +1392,7 @@ implementation
                     result:=cifnode.create_internal(left.getcopy,cwhilerepeatnode.create(left,right,false,true),nil);
                     left:=nil;
                     right:=nil;
-                    twhilerepeatnode(tifnode(result).right).left.nodetype:=equaln;
+                    twhilerepeatnode(tifnode(result).right).left.nodetype:=lten;
                   end;
               end
             else if not(cs_opt_size in current_settings.optimizerswitches) and
@@ -1662,6 +1667,29 @@ implementation
 
     function tifnode.internalsimplify(warn: boolean) : tnode;
 {$if defined(HAS_MINMAX_INTRINSICS)}
+
+      { the min/max assignment always writes its destination; where the source
+        writes it only when the condition holds, the destination must be a
+        direct load of a local variable or value parameter of this routine, or
+        a non-reference compiler temp: other memory can be read-only, or
+        written by another thread meanwhile }
+      function is_direct_local_target(n: tnode): boolean;
+        begin
+          result:=false;
+          case n.nodetype of
+            temprefn:
+              { a reference temp stands for the memory it was taken from }
+              result:=not(ti_reference in ttemprefnode(n).tempflags);
+            loadn:
+              result:=not assigned(tloadnode(n).left) and
+                ((tloadnode(n).symtableentry.typ=localvarsym) or
+                 ((tloadnode(n).symtableentry.typ=paravarsym) and
+                  (tparavarsym(tloadnode(n).symtableentry).varspez=vs_value)));
+            else
+              ;
+          end;
+        end;
+
       var
         thenstmnt, elsestmnt: tnode;
         in_nr: tinlinenumber;
@@ -1695,7 +1723,7 @@ implementation
           end;
 {$if defined(HAS_MINMAX_INTRINSICS)}
         { use min/max intrinsic?
-          convert (with <op> being <, >, >=, <=
+          convert (with <op> being <, >, >=, <=)
           if a <op> b then
             x:=a
           else
@@ -1703,9 +1731,12 @@ implementation
 
           and
 
-          if a <op> b then
-            x:=a;
+          if a > b then
+            a:=b;
 
+          (the latter copies one compared operand into the other, with any
+          <op> and either operand order, and only where the destination passes
+          is_direct_local_target)
           into appropriate min/max intrinsics
 
           }
@@ -1717,6 +1748,7 @@ implementation
           (thenstmnt.nodetype=assignn) and ((t1=nil) or (elsestmnt.nodetype=assignn)) and
           not(might_have_sideeffects(left)) and
           ((t1=nil) or tassignmentnode(thenstmnt).left.isequal(tassignmentnode(elsestmnt).left)) and
+          ((t1<>nil) or is_direct_local_target(tassignmentnode(thenstmnt).left)) and
 {$if defined(i386) or defined(x86_64)}
 {$ifdef i386}
           (((current_settings.fputype>=fpu_sse) and is_single(tassignmentnode(thenstmnt).left.resultdef)) or
@@ -1900,13 +1932,6 @@ implementation
          if back then
            include(loopflags,lnf_backward);
          include(loopflags,lnf_testatbegin);
-      end;
-
-    destructor tfornode.destroy;
-      begin
-         loopiteration.free;
-         loopiteration := nil;
-         inherited destroy;
       end;
 
     function tfornode.simplify(forinline : boolean) : tnode;
@@ -2094,12 +2119,7 @@ implementation
           not((lnf_backward in loopflags) and (get_ordinal_value(t1)=countermin)) and
           { neither might the for loop contain a continue statement as continue in a while loop would skip the increment at the end
             of the loop, this could be overcome by replacing the continue statement with an pred/succ; continue sequence }
-          not(has_node_of_type(t2,[continuen])) and
-          { if the loop is unrolled and there is a jump into the loop,
-            then we can't do the trick with incrementing the loop var only at the
-            end
-          }
-          not(assigned(entrylabel));
+          not(has_node_of_type(t2,[continuen]));
 
         needsifblock:=not(is_constnode(right)) or not(is_constnode(t1));
 
@@ -2159,9 +2179,6 @@ implementation
             else
               addstatement(ifstatements,cassignmentnode.create_internal(left.getcopy,right.getcopy));
           end;
-
-        if assigned(entrylabel) then
-          addstatement(ifstatements,cgotonode.create(tlabelnode(entrylabel).labsym));
 
         if not(do_loopvar_at_end) then
           iterate_counter(loopstatements,not(lnf_backward in loopflags));

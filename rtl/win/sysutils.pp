@@ -41,6 +41,7 @@ uses
 {$DEFINE HAS_OSERROR}
 {$DEFINE HAS_OSCONFIG}
 {$DEFINE HAS_OSUSERDIR}
+{$DEFINE HAS_TEMPDIR}
 {$DEFINE HAS_CREATEGUID}
 {$DEFINE HAS_LOCALTIMEZONEOFFSET}
 {$DEFINE HAS_GETTICKCOUNT}
@@ -58,6 +59,8 @@ const
 
 { used OS file system APIs use unicodestring }
 {$define SYSUTILS_HAS_UNICODESTR_FILEUTIL_IMPL}
+{ names found by FindFirst/FindNext are converted to single byte without best fit }
+{$define SYSUTILS_HAS_FINDNAME_CONVERSION_IMPL}
 { OS has an ansistring/single byte environment variable API }
 {$define SYSUTILS_HAS_ANSISTR_ENVVAR_IMPL}
 { OS has a unicodestring/two byte environment variable API }
@@ -292,10 +295,28 @@ begin
   Result:= FlushFileBuffers(Handle);
 end;
 
+{ CreateFile share flags for the fmShare* bits of aMode; fmShareDenyNone uses
+  System.fmShareDenyNoneFlags, unknown values share nothing. }
+function ShareModeFlags(aMode : Integer) : DWord;
+
+var
+  lShare : Integer;
+
+begin
+  lShare:=(aMode and $F0) shr 4;
+  if lShare=(fmShareDenyNone shr 4) then
+    Result:=fmShareDenyNoneFlags
+  else if lShare<=High(ShareModes) then
+    Result:=DWord(ShareModes[lShare])
+  else
+    Result:=0;
+end;
+
+
 Function FileOpen (Const FileName : unicodestring; Mode : Integer) : THandle;
 begin
   result := CreateFileW(PWideChar(FileName), dword(AccessMode[Mode and 3]),
-                       dword(ShareModes[(Mode and $F0) shr 4]), nil, OPEN_EXISTING,
+                       ShareModeFlags(Mode), nil, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL, 0);
   //if fail api return feInvalidHandle (INVALIDE_HANDLE=feInvalidHandle=-1)
 end;
@@ -311,9 +332,15 @@ begin
 end;
 
 Function FileCreate (Const FileName : UnicodeString; ShareMode : Integer; Rights : Integer) : THandle;
+var
+  Disposition : DWORD;
 begin
+  if (ShareMode and fmExclusive)<>0 then
+    Disposition:=CREATE_NEW
+  else
+    Disposition:=CREATE_ALWAYS;
   Result := CreateFileW(PwideChar(FileName), GENERIC_READ or GENERIC_WRITE,
-                       dword(ShareModes[(ShareMode and $F0) shr 4]), nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+                       ShareModeFlags(ShareMode), nil, Disposition, FILE_ATTRIBUTE_NORMAL, 0);
 end;
 
 Function FileRead (Handle : THandle; out Buffer; Count : longint) : Longint;
@@ -553,10 +580,12 @@ const
     ERROR_BAD_NETPATH,
     ERROR_BAD_NET_NAME
   ];
+  ERROR_CANT_RESOLVE_FILENAME = 1921;
+  CShareAny = FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE;
 var
-  Attr : DWord;
-  slr : TUnicodeSymLinkRec;
-  res : TSymLinkResult;
+  Attr, Err : DWord;
+  Handle : THandle;
+  Info : TByHandleFileInformation;
 begin
   Attr := GetFileAttributesW(PUnicodeChar(FileOrDirName));
   if Attr = INVALID_FILE_ATTRIBUTES then
@@ -564,14 +593,16 @@ begin
   else begin
     Result := (Attr and FILE_ATTRIBUTE_DIRECTORY) = CDirAttributes[CheckDir];
     if Result and FollowLink and ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then begin
-      res := FileGetSymLinkTargetInt(FileOrDirName, slr, False);
-      case res of
-        slrOk:
-          Result := FileOrDirExists(slr.TargetName, CheckDir, False);
-        slrNoSymLink:
-          Result := True;
-        else
-          Result := False;
+      { let Windows resolve the reparse point }
+      Handle := CreateFileW(PUnicodeChar(FileOrDirName), FILE_READ_ATTRIBUTES, CShareAny, Nil,
+                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+      if Handle <> INVALID_HANDLE_VALUE then begin
+        if GetFileInformationByHandle(Handle, Info) then
+          Result := (Info.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = CDirAttributes[CheckDir];
+        CloseHandle(Handle);
+      end else begin
+        Err := GetLastError;
+        Result := not ((Err in CNotExistsErrors) or (Err = ERROR_CANT_RESOLVE_FILENAME));
       end;
     end;
   end;
@@ -621,7 +652,7 @@ begin
 end;
 
 type
-  TGetFinalPathNameByHandle = function(aHandle : THandle; Buf : LPSTR; BufSize : DWord; Flags : DWord) : DWORD;
+  TGetFinalPathNameByHandle = function(aHandle : THandle; Buf : LPSTR; BufSize : DWord; Flags : DWord) : DWORD; stdcall;
 var
   GetFinalPathNameByHandle:TGetFinalPathNameByHandle=nil;
 
@@ -690,6 +721,48 @@ begin
     Result := FindMatch(Rslt, Name)
   else
     Result := GetLastError;
+end;
+
+{ A found name is converted without best fit, which can turn a character the
+  code page cannot hold into a path character (U+FF3C into '\'). Such a
+  character becomes '|' instead: reserved in file names, and no wildcard. }
+Procedure InternalFindNameToRawByteString (Const Name : UnicodeString; var Dest : RawByteString);
+var
+  cp : TSystemCodePage;
+  flags : DWORD;
+  pipe : WideChar;
+  { a double-byte code page can read a second byte of lpDefaultChar }
+  defaultchar : array[0..1] of AnsiChar;
+  pdefaultchar : PAnsiChar;
+  useddefault : BOOL;
+  destlen : longint;
+begin
+  cp:=DefaultRTLFileSystemCodePage;
+  flags:=WC_NO_BEST_FIT_CHARS;
+  pipe:='|';
+  useddefault:=false;
+  defaultchar[1]:=#0;
+  if (WideCharToMultiByte(cp,flags,@pipe,1,@defaultchar[0],1,nil,@useddefault)=1) and not useddefault then
+    pdefaultchar:=@defaultchar[0]
+  else
+    pdefaultchar:=nil;
+  destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,pdefaultchar,nil);
+  if (destlen=0) and assigned(pdefaultchar) and (GetLastError=ERROR_INVALID_PARAMETER) then
+    begin
+      pdefaultchar:=nil;
+      destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,nil,nil);
+    end;
+  if (destlen=0) and (GetLastError=ERROR_INVALID_FLAGS) then
+    begin
+      flags:=0;
+      destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,nil,nil);
+    end;
+  SetLength(Dest,destlen);
+  if destlen>0 then
+    begin
+      WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),PAnsiChar(Dest),destlen,pdefaultchar,nil);
+      SetCodePage(Dest,cp,False);
+    end;
 end;
 
 function FileGetDateTimeInfo(const FileName: string;
@@ -1034,6 +1107,7 @@ const
 var
   TZInfo: TTimeZoneInformation;
   DSTStart, DSTEnd: TDateTime;
+  lStart, lEnd, lNow: Int64;
 
 begin
   if not Assigned(GetTimeZoneInformationForYear) then
@@ -1053,11 +1127,15 @@ begin
       DSTStart := DSTStart + (TZInfo.Bias+TZInfo.StandardBias)/MinsPerDay;
       DSTEnd := DSTEnd + (TZInfo.Bias+TZInfo.DaylightBias)/MinsPerDay;
     end;
-    if DSTStart < DSTEnd then
-      IsDST := (DSTStart<=DateTime) and (DateTime<DSTEnd)
+    // Compare whole milliseconds: the transition instant itself must fall on the right side
+    lStart := Round(DSTStart*MSecsPerDay);
+    lEnd := Round(DSTEnd*MSecsPerDay);
+    lNow := Round(DateTime*MSecsPerDay);
+    if lStart < lEnd then
+      IsDST := (lStart<=lNow) and (lNow<lEnd)
     else
       // Southern hemisphere countries, when daylight saving observer over the year end
-      IsDST := (DateTime >= DSTStart) or (DateTime < DSTEnd);
+      IsDST := (lNow >= lStart) or (lNow < lEnd);
     if IsDST then
       Offset := TZInfo.Bias+TZInfo.DaylightBias
     else
@@ -1077,26 +1155,9 @@ begin
 end;
 
 
-{$IFNDEF WINCE}
-type
-  TGetTickCount64 = function : QWord; stdcall;
-
-var
-  WinGetTickCount64: TGetTickCount64 = Nil;
-{$ENDIF}
-
 function GetTickCount64: QWord;
 begin
-{$IFNDEF WINCE}
-  if Assigned(WinGetTickCount64) then
-    Exit(WinGetTickCount64());
-  { on Vista and newer there is a GetTickCount64 implementation }
-  if Win32MajorVersion >= 6 then begin
-    WinGetTickCount64 := TGetTickCount64(GetProcAddress(GetModuleHandle('kernel32.dll'), 'GetTickCount64'));
-    Result := WinGetTickCount64();
-  end else
-{$ENDIF}
-    Result := {$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Windows.GetTickCount;
+  Result := {$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Windows.GetTickCount64;
 end;
 
 
@@ -1354,6 +1415,32 @@ end;
 procedure GetFormatSettings;
 begin
   GetlocaleFormatSettings(GetThreadLocale, DefaultFormatSettings);
+end;
+
+
+type
+  TLocaleNameToLCID = function(lpName: LPCWSTR; dwFlags: DWORD): LCID; stdcall;
+
+var
+  LocaleNameToLCID: TLocaleNameToLCID = nil;
+
+const
+  LOCALE_CUSTOM_UNSPECIFIED = $1000;
+
+// InitFormatSettingsHook: the format settings of a locale name such as 'pt-BR'.
+procedure WinInitFormatSettings(const aLocale: string; var aSettings: TFormatSettings);
+
+var
+  lLCID: LCID;
+
+begin
+  lLCID:=0;
+  if Assigned(LocaleNameToLCID) then
+    lLCID:=LocaleNameToLCID(PWideChar(UnicodeString(aLocale)),0);
+  if (lLCID=0) or (lLCID=LOCALE_CUSTOM_UNSPECIFIED) then
+    raise EArgumentException.CreateFmt(SUnknownLocaleName,[aLocale]);
+  aSettings:=TFormatSettings.Invariant;
+  GetLocaleFormatSettings(lLCID,aSettings);
 end;
 
 Procedure InitLeadBytes;
@@ -1698,6 +1785,13 @@ begin
     GetTimeZoneInformationForYear:=TGetTimeZoneInformationForYear(GetProcAddress(kernel32dll,'GetTimeZoneInformationForYear'));
   if (kernel32dll<>0) then
     GetFinalPathNameByHandle:=TGetFinalPathNameByHandle(GetProcAddress(kernel32dll,'GetFinalPathNameByHandleA'));
+  // LocaleNameToLCID is supported only on Vista and newer
+  if (kernel32dll<>0) and (Win32MajorVersion>=6) then
+    begin
+    LocaleNameToLCID:=TLocaleNameToLCID(GetProcAddress(kernel32dll,'LocaleNameToLCID'));
+    if Assigned(LocaleNameToLCID) then
+      InitFormatSettingsHook:=@WinInitFormatSettings;
+    end;
 end;
 
 Function GetAppConfigDir(Global : Boolean) : String;
@@ -1726,6 +1820,56 @@ Function GetUserDir : String;
 
 begin
   Result:=GetWindowsSpecialDir(CSIDL_PROFILE);
+end;
+
+
+{ Temporary directory from GetTempPathW, or from TEMP or TMP when that fails. }
+function GetTempDirUnicode: UnicodeString;
+
+var
+  lLen: DWord;
+
+begin
+  SetLength(Result,MAX_PATH+1);
+  lLen:=GetTempPathW(Length(Result),PWideChar(Result));
+  if lLen>DWord(Length(Result)) then
+    begin
+    SetLength(Result,lLen);
+    lLen:=GetTempPathW(Length(Result),PWideChar(Result));
+    end;
+  if (lLen=0) or (lLen>DWord(Length(Result))) then
+    Result:=''
+  else
+    SetLength(Result,lLen);
+  if Result='' then
+    Result:=GetEnvironmentVariable(UnicodeString('TEMP'));
+  if Result='' then
+    Result:=GetEnvironmentVariable(UnicodeString('TMP'));
+end;
+
+
+Function GetTempDir(Global : Boolean) : String;
+
+{$ifndef UNICODERTL}
+var
+  lDir: UnicodeString;
+{$endif UNICODERTL}
+
+begin
+  If Assigned(OnGetTempDir) then
+    Result:=OnGetTempDir(Global)
+  else
+    begin
+{$ifdef UNICODERTL}
+    Result:=GetTempDirUnicode;
+{$else UNICODERTL}
+    lDir:=GetTempDirUnicode;
+    Result:='';
+    widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(lDir),RawByteString(Result),DefaultRTLFileSystemCodePage,Length(lDir));
+{$endif UNICODERTL}
+    end;
+  if (Result<>'') then
+    Result:=IncludeTrailingPathDelimiter(Result);
 end;
 
 Procedure InitSysConfigDir;
@@ -1768,24 +1912,44 @@ function DoCompareStringW(P1, P2: PWideChar; L1, L2: PtrUInt; Flags: DWORD): Ptr
 
 const
   WinAPICompareFlags : array [TCompareOption] of LongWord
-    = (LINGUISTIC_IGNORECASE, {LINGUISTIC_IGNOREDIACRITIC, }NORM_IGNORECASE{,
+    = (LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC, NORM_IGNORECASE,
        NORM_IGNOREKANATYPE, NORM_IGNORENONSPACE, NORM_IGNORESYMBOLS, NORM_IGNOREWIDTH,
-       NORM_LINGUISTIC_CASING, SORT_DIGITSASNUMBERS, SORT_STRINGSORT});
+       NORM_LINGUISTIC_CASING, SORT_DIGITSASNUMBERS, SORT_STRINGSORT);
 
 var
   { LINGUISTIC_IGNORECASE if CompareString supports it, NORM_IGNORECASE otherwise }
   IgnoreCaseCompareFlag : DWORD = NORM_IGNORECASE;
+  { LINGUISTIC_IGNOREDIACRITIC if CompareString supports it, NORM_IGNORENONSPACE otherwise }
+  IgnoreDiacriticCompareFlag : DWORD = NORM_IGNORENONSPACE;
+  { Flags of WinAPICompareFlags that CompareString rejects on this Windows version }
+  UnsupportedCompareFlags : DWORD = 0;
 
-// Set IgnoreCaseCompareFlag to LINGUISTIC_IGNORECASE if CompareString accepts it
-procedure InitIgnoreCaseCompareFlag;
+// True if CompareStringW accepts aFlag
+function CompareFlagSupported(aFlag : DWORD) : Boolean;
 
 begin
-  if CompareStringA(LOCALE_USER_DEFAULT,LINGUISTIC_IGNORECASE,'a',1,'A',1)<>0 then
-    IgnoreCaseCompareFlag:=LINGUISTIC_IGNORECASE;
+  Result:=CompareStringW(LOCALE_USER_DEFAULT,aFlag,'a',1,'A',1)<>0;
 end;
 
 
-// Convert compare options to CompareString flags, coLingIgnoreCase takes precedence over coIgnoreCase
+// Determine which compare flags of newer Windows versions are available
+procedure InitCompareFlags;
+
+begin
+  { IgnoreCaseCompareFlag is also passed to CompareStringA }
+  if CompareStringA(LOCALE_USER_DEFAULT,LINGUISTIC_IGNORECASE,'a',1,'A',1)<>0 then
+    IgnoreCaseCompareFlag:=LINGUISTIC_IGNORECASE;
+  if CompareFlagSupported(LINGUISTIC_IGNOREDIACRITIC) then
+    IgnoreDiacriticCompareFlag:=LINGUISTIC_IGNOREDIACRITIC;
+  if not CompareFlagSupported(NORM_LINGUISTIC_CASING) then
+    UnsupportedCompareFlags:=UnsupportedCompareFlags or NORM_LINGUISTIC_CASING;
+  if not CompareFlagSupported(SORT_DIGITSASNUMBERS) then
+    UnsupportedCompareFlags:=UnsupportedCompareFlags or SORT_DIGITSASNUMBERS;
+end;
+
+
+{ Convert compare options to CompareString flags. coLingIgnoreCase and coLingIgnoreDiacritic
+  fall back to NORM_IGNORECASE and NORM_IGNORENONSPACE; other unsupported flags are dropped. }
 function CompareOptionsToFlags(aOptions : TCompareOptions) : DWORD;
 
 var
@@ -1797,6 +1961,9 @@ begin
     Result:=Result or WinAPICompareFlags[lOption];
   if coLingIgnoreCase in aOptions then
     Result:=(Result and not (NORM_IGNORECASE or LINGUISTIC_IGNORECASE)) or IgnoreCaseCompareFlag;
+  if coLingIgnoreDiacritic in aOptions then
+    Result:=(Result and not LINGUISTIC_IGNOREDIACRITIC) or IgnoreDiacriticCompareFlag;
+  Result:=Result and not UnsupportedCompareFlags;
 end;
 
 
@@ -1917,7 +2084,7 @@ procedure InitWin32Widestrings;
       0 if NULL character,
       > 0 if that's the length in bytes of the code point }
 //!!!!    CodePointLengthProc : function(const Str: PAnsiChar; MaxLookAead: PtrInt): Ptrint;
-    InitIgnoreCaseCompareFlag;
+    InitCompareFlags;
     widestringmanager.CompareWideStringProc:=@Win32CompareWideString;
     widestringmanager.UpperAnsiStringProc:=@Win32AnsiUpperCase;
     widestringmanager.LowerAnsiStringProc:=@Win32AnsiLowerCase;
@@ -1949,6 +2116,7 @@ end;
 function WinExceptionObject(code: Longint; const rec: TExceptionRecord): Exception;
 var
   entry: PExceptMapEntry;
+  info: TExceptObject;
 begin
   entry := FindExceptMapEntry(code);
   if assigned(entry) then
@@ -1958,6 +2126,10 @@ begin
 
   if result is EExternal then
     EExternal(result).FExceptionRecord:=rec;
+  FillChar(info,SizeOf(info),0);
+  info.FObject:=result;
+  info.Addr:=rec.ExceptionAddress;
+  result.RaisingException(@info);
 end;
 
 function WinExceptionClass(code: longint): ExceptClass;

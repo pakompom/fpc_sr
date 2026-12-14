@@ -60,10 +60,18 @@ interface
 {$ifndef FPUNONE}
 {$IFDEF FPC_DOTTEDUNITS}
     uses
-       System.SysUtils, System.Types;
+       System.BaseMath, System.SysUtils, System.Types;
 {$ELSE FPC_DOTTEDUNITS}
     uses
-       sysutils, types;
+       basemath, sysutils, types;
+{$ENDIF FPC_DOTTEDUNITS}
+
+{ qualifier for identifiers of the basemath unit }
+{$macro on}
+{$IFDEF FPC_DOTTEDUNITS}
+{$define basemathunit:=System.BaseMath}
+{$ELSE FPC_DOTTEDUNITS}
+{$define basemathunit:=basemath}
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$IFDEF FPDOC_MATH}
@@ -268,6 +276,10 @@ procedure DivMod(Dividend: LongInt; Divisor: Word;  var Result, Remainder: Word)
 procedure DivMod(Dividend: LongInt; Divisor: Word; var Result, Remainder: SmallInt);
 procedure DivMod(Dividend: DWord; Divisor: DWord; var Result, Remainder: DWord);
 procedure DivMod(Dividend: LongInt; Divisor: LongInt; var Result, Remainder: LongInt);
+// Quotient and remainder of a 64-bit unsigned division.
+procedure DivMod(Dividend: QWord; Divisor: QWord; var Result, Remainder: QWord);
+// Quotient truncated towards zero and remainder with the sign of the dividend, of a 64-bit signed division.
+procedure DivMod(Dividend: Int64; Divisor: Int64; var Result, Remainder: Int64);
 
 { Floating point modulo}
 {$ifdef FPC_HAS_TYPE_SINGLE}
@@ -302,13 +314,17 @@ function Sign(const AValue: Int64): TValueSign;inline; overload;
 {$ifdef FPC_HAS_TYPE_SINGLE}
 function Sign(const AValue: Single): TValueSign;inline; overload;
 {$endif}
+{$ifdef FPC_HAS_TYPE_DOUBLE}
 function Sign(const AValue: Double): TValueSign;inline; overload;
+{$endif}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function Sign(const AValue: Extended): TValueSign;inline; overload;
 {$endif}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsZero(const A: Single; Epsilon: Single): Boolean; overload;
 function IsZero(const A: Single): Boolean;inline; overload;
+{$endif FPC_HAS_TYPE_SINGLE}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsZero(const A: Double; Epsilon: Double): Boolean; overload;
 function IsZero(const A: Double): Boolean;inline; overload;
@@ -318,7 +334,9 @@ function IsZero(const A: Extended; Epsilon: Extended): Boolean; overload;
 function IsZero(const A: Extended): Boolean;inline; overload;
 {$endif FPC_HAS_TYPE_EXTENDED}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsNan(const d : Single): Boolean; overload;
+{$endif FPC_HAS_TYPE_SINGLE}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsNan(const d : Double): Boolean; overload;
 {$endif FPC_HAS_TYPE_DOUBLE}
@@ -326,7 +344,9 @@ function IsNan(const d : Double): Boolean; overload;
 function IsNan(const d : Extended): Boolean; overload;
 {$endif FPC_HAS_TYPE_EXTENDED}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsInfinite(const d : Single): Boolean; overload;
+{$endif FPC_HAS_TYPE_SINGLE}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsInfinite(const d : Double): Boolean; overload;
 {$endif FPC_HAS_TYPE_DOUBLE}
@@ -340,14 +360,58 @@ function SameValue(const A, B: Extended): Boolean;inline; overload;
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function SameValue(const A, B: Double): Boolean;inline; overload;
 {$endif}
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function SameValue(const A, B: Single): Boolean;inline; overload;
+{$endif}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function SameValue(const A, B: Extended; Epsilon: Extended): Boolean; overload;
 {$endif}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function SameValue(const A, B: Double; Epsilon: Double): Boolean; overload;
 {$endif}
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function SameValue(const A, B: Single; Epsilon: Single): Boolean; overload;
+{$endif}
+
+{ NextAfter returns the floating-point value next to X in the direction of Y.
+  It returns Y when X=Y, a NaN when X or Y is a NaN, and the smallest denormal
+  with the sign of the direction when X is zero. }
+function NextAfter(const X, Y: Single): Single; overload;
+{$ifdef FPC_HAS_TYPE_DOUBLE}
+function NextAfter(const X, Y: Double): Double; overload;
+{$endif FPC_HAS_TYPE_DOUBLE}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function NextAfter(const X, Y: Extended): Extended; overload;
+{$endif FPC_HAS_TYPE_EXTENDED}
+
+// Smallest floating-point value greater than X; NextUp(Infinity) is Infinity.
+function NextUp(const X: Single): Single; overload;
+{$ifdef FPC_HAS_TYPE_DOUBLE}
+function NextUp(const X: Double): Double; overload;
+{$endif FPC_HAS_TYPE_DOUBLE}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function NextUp(const X: Extended): Extended; overload;
+{$endif FPC_HAS_TYPE_EXTENDED}
+
+// Largest floating-point value less than X; NextDown(NegInfinity) is NegInfinity.
+function NextDown(const X: Single): Single; overload;
+{$ifdef FPC_HAS_TYPE_DOUBLE}
+function NextDown(const X: Double): Double; overload;
+{$endif FPC_HAS_TYPE_DOUBLE}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function NextDown(const X: Extended): Extended; overload;
+{$endif FPC_HAS_TYPE_EXTENDED}
+
+{ ULP returns the distance from |X| to the next value away from zero, or to the
+  previous value when |X| is the largest finite value. ULP(0) is the smallest
+  denormal, ULP of an infinity is Infinity and ULP of a NaN is that NaN. }
+function ULP(const X: Single): Single; overload;
+{$ifdef FPC_HAS_TYPE_DOUBLE}
+function ULP(const X: Double): Double; overload;
+{$endif FPC_HAS_TYPE_DOUBLE}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function ULP(const X: Extended): Extended; overload;
+{$endif FPC_HAS_TYPE_EXTENDED}
 
 type
   TRoundToRange = -37..37;
@@ -915,7 +979,15 @@ function CompareValue ( const A, B : Double; delta : Double = 0.0) : TValueRelat
 function CompareValue ( const A, B : Extended; delta : Extended = 0.0 ) : TValueRelationship; inline;
 {$endif}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
+function RandomFrom(const AValues: array of Single): Single; overload;
+{$endif}
+{$ifdef FPC_HAS_TYPE_DOUBLE}
 function RandomFrom(const AValues: array of Double): Double; overload;
+{$endif}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function RandomFrom(const AValues: array of Extended): Extended; overload;
+{$endif}
 function RandomFrom(const AValues: array of Integer): Integer; overload;
 function RandomFrom(const AValues: array of Int64): Int64; overload;
 {$if FPC_FULLVERSION >=30101}
@@ -925,42 +997,112 @@ generic function RandomFrom<T>(const AValues:array of T):T;
 { cpu specific stuff }
 
 type
-  TFPURoundingMode = system.TFPURoundingMode;
-  TFPUPrecisionMode = system.TFPUPrecisionMode;
-  TFPUException = system.TFPUException;
-  TFPUExceptionMask = system.TFPUExceptionMask;
+  TFPURoundingMode = basemathunit.TFPURoundingMode;
+  TFPUPrecisionMode = basemathunit.TFPUPrecisionMode;
+  TFPUException = basemathunit.TFPUException;
+  TFPUExceptionMask = basemathunit.TFPUExceptionMask;
+  // Floating-point exception, Delphi name of TFPUException.
+  TArithmeticException = basemathunit.TArithmeticException;
+  // Set of floating-point exception flags.
+  TArithmeticExceptions = basemathunit.TArithmeticExceptions;
+  // Set of masked floating-point exceptions.
+  TArithmeticExceptionMask = basemathunit.TArithmeticExceptionMask;
 
-function GetRoundMode: TFPURoundingMode;
-function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
-function GetPrecisionMode: TFPUPrecisionMode;
-function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode;
-function GetExceptionMask: TFPUExceptionMask;
-function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
-procedure ClearExceptions(RaisePending: Boolean =true);
+const
+  exAllArithmeticExceptions = basemathunit.exAllArithmeticExceptions;
+  // Default flags of ClearExceptions and RaiseExceptions: all pending exceptions.
+  DefaultExceptionFlags = basemathunit.DefaultExceptionFlags;
+  // Value of DefaultExceptionFlags in Delphi versions before 12.
+  LegacyExceptionFlags = basemathunit.LegacyExceptionFlags;
+
+function GetRoundMode: TFPURoundingMode; inline;
+function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode; inline;
+function GetPrecisionMode: TFPUPrecisionMode; inline;
+function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode; inline;
+function GetExceptionMask: TFPUExceptionMask; inline;
+function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask; inline;
+{ Clear pending floating-point exception flags. With ExceptionFlags=[] all flags are cleared,
+  otherwise only the given ones. RaisePending first raises the pending exceptions that are
+  not masked. }
+procedure ClearExceptions(RaisePending: Boolean = true; ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
+// Return the cumulative floating-point exception flags.
+function GetExceptions: TArithmeticExceptions; inline;
+// Set the cumulative floating-point exception flags and return the previous ones.
+function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions; inline;
+// Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags.
+procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 
 
 implementation
+
+{ redirections to basemath }
+
+function GetRoundMode: TFPURoundingMode;
+  begin
+    Result:=basemathunit.GetRoundMode;
+  end;
+
+
+function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
+  begin
+    Result:=basemathunit.SetRoundMode(RoundMode);
+  end;
+
+
+function GetPrecisionMode: TFPUPrecisionMode;
+  begin
+    Result:=basemathunit.GetPrecisionMode;
+  end;
+
+
+function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode;
+  begin
+    Result:=basemathunit.SetPrecisionMode(Precision);
+  end;
+
+
+function GetExceptionMask: TFPUExceptionMask;
+  begin
+    Result:=basemathunit.GetExceptionMask;
+  end;
+
+
+function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
+  begin
+    Result:=basemathunit.SetExceptionMask(Mask);
+  end;
+
+
+{ ClearExceptions and RaiseExceptions are not inlined: they pass their caller as the
+  address of a runtime error }
+procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
+  begin
+    basemathunit.ClearExceptionsAddrFrame(RaisePending,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
+  end;
+
+
+function GetExceptions: TArithmeticExceptions;
+  begin
+    Result:=basemathunit.GetExceptions;
+  end;
+
+
+function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
+  begin
+    Result:=basemathunit.SetExceptions(Exceptions);
+  end;
+
+
+procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
+  begin
+    basemathunit.ClearExceptionsAddrFrame(True,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
+  end;
+
 
 function copysign(x,y: float): float; forward;    { returns abs(x)*sign(y) }
 
 { include cpu specific stuff }
 {$i mathu.inc}
-
-ResourceString
-  SMathError = 'Math Error : %s';
-  SInvalidArgument = 'Invalid argument';
-
-Procedure DoMathError(Const S : String);
-begin
-  Raise EMathError.CreateFmt(SMathError,[S]);
-end;
-
-Procedure InvalidArgument;
-
-begin
-  Raise EInvalidArgument.Create(SInvalidArgument);
-end;
-
 
 function Sign(const AValue: Integer): TValueSign;inline;
 
@@ -998,11 +1140,13 @@ end;
 {$endif}
 
 
+{$ifdef FPC_HAS_TYPE_DOUBLE}
 function Sign(const AValue: Double): TValueSign;inline;
 
 begin
   Result:=ord(AValue>0.0)-ord(AValue<0.0);
 end;
+{$endif}
 
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function Sign(const AValue: Extended): TValueSign;inline;
@@ -1583,86 +1727,95 @@ function tanh(x : Extended) : Extended;
 {$ENDIF}
 
 
-{$ifdef FPC_HAS_TYPE_SINGLE}
-function SecH(const X: Single): Single;
+// sech(x) = 2*e^-|x|/(1+e^-2|x|)
+function FloatSecH(X: ValReal): ValReal;
 var
   Ex: ValReal;
 begin
-  //https://en.wikipedia.org/wiki/Hyperbolic_functions#Definitions
-  //SecH = 2 / (e^X + e^-X)
-  Ex:=Exp(X);
+  if IsNan(X) then
+    exit(X);
+  if IsInfinite(X) then
+    exit(0.0);
+  Ex:=Exp(-Abs(X));
 {$push}
 {$checkfpuexceptions on}
 {$safefpuexceptions on}
-  SecH:=2/(Ex+1/Ex);
+  FloatSecH:=2*Ex/(1+Ex*Ex);
 {$pop}
+end;
+
+
+// csch(x) = 2*(t+1)/(t*(t+2)) with t=e^|x|-1 for |x|<=0.5, 2*e^-|x|/(1-e^-2|x|) above; division by zero for x=+-0
+function FloatCscH(X: ValReal): ValReal;
+var
+  a, t: ValReal;
+begin
+  if IsNan(X) then
+    exit(X);
+  if IsInfinite(X) then
+    exit(copysign(0.0,X));
+  a:=Abs(X);
+{$push}
+{$checkfpuexceptions on}
+{$safefpuexceptions on}
+  if a<=0.5 then
+    begin
+      t:=ExpM1(a);
+      t:=2*(t+1)/(t*(t+2));
+    end
+  else
+    begin
+      t:=Exp(-a);
+      t:=2*t/(1-t*t);
+    end;
+{$pop}
+  FloatCscH:=copysign(t,X);
+end;
+
+
+{$ifdef FPC_HAS_TYPE_SINGLE}
+function SecH(const X: Single): Single;
+begin
+  SecH:=FloatSecH(X);
 end;
 {$ENDIF}
 
 
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function SecH(const X: Double): Double;
-var
-  Ex: ValReal;
 begin
-  Ex:=Exp(X);
-{$push}
-{$checkfpuexceptions on}
-{$safefpuexceptions on}
-  SecH:=2/(Ex+1/Ex);
-{$pop}
+  SecH:=FloatSecH(X);
 end;
 {$ENDIF}
 
 
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function SecH(const X: Extended): Extended;
-var
-  Ex: ValReal;
 begin
-  Ex:=Exp(X);
-  SecH:=2/(Ex+1/Ex);
+  SecH:=FloatSecH(X);
 end;
 {$ENDIF}
 
 {$ifdef FPC_HAS_TYPE_SINGLE}
 function CscH(const X: Single): Single;
-var
-  Ex: ValReal;
 begin
-  //CscH = 2 / (e^X - e^-X)
-  Ex:=Exp(X);
-{$push}
-{$checkfpuexceptions on}
-{$safefpuexceptions on}
-  CscH:=2/(Ex-1/Ex);
-{$pop}
+  CscH:=FloatCscH(X);
 end;
 {$ENDIF}
 
 
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function CscH(const X: Double): Double;
-var
-  Ex: ValReal;
 begin
-  Ex:=Exp(X);
-{$push}
-{$checkfpuexceptions on}
-{$safefpuexceptions on}
-  CscH:=2/(Ex-1/Ex);
-{$pop}
+  CscH:=FloatCscH(X);
 end;
 {$ENDIF}
 
 
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function CscH(const X: Extended): Extended;
-var
-  Ex: ValReal;
 begin
-  Ex:=Exp(X);
-  CscH:=2/(Ex-1/Ex);
+  CscH:=FloatCscH(X);
 end;
 {$ENDIF}
 
@@ -1760,17 +1913,41 @@ function arctanh(x : float) : float;inline;
   end;
 
 function arcosh(x : float) : float;
+  const
+    Ln2 = 0.693147180559945309417232121458176568;
+  var
+    t: float;
   begin
-    { Provides accuracy about 4*eps near 1.0 }
-    arcosh:=Ln(x+Sqrt((x-1.0)*(x+1.0)));
+    if IsNan(x) then
+      arcosh:=x
+    { arcosh(x)=ln(2x) above 1/sqrt(eps) }
+    else if x>1/sqrt(MachEpsFloat) then
+      arcosh:=Ln(x)+Ln2
+    else if x<2.0 then
+      begin
+        { arcosh(1+t)=lnxp1(t+sqrt(t*(t+2))) }
+        t:=x-1.0;
+        arcosh:=lnxp1(t+Sqrt(t*(t+2.0)));
+      end
+    else
+      arcosh:=Ln(x+Sqrt((x-1.0)*(x+1.0)));
   end;
 
 function arsinh(x : float) : float;
+  const
+    Ln2 = 0.693147180559945309417232121458176568;
   var
     z: float;
   begin
+    if IsNan(x) then
+      exit(x);
     z:=abs(x);
-    z:=Ln(z+Sqrt(1+z*z));
+    if z>1/sqrt(MachEpsFloat) then
+      z:=Ln(z)+Ln2
+    else if z>0.5 then
+      z:=Ln(2*z+1/(z+Sqrt(1+z*z)))
+    else
+      z:=lnxp1(z+z*z/(1+Sqrt(1+z*z)));
     { copysign ensures that arsinh(-Inf)=-Inf and arsinh(-0.0)=-0.0 }
     arsinh:=copysign(z,x);
   end;
@@ -1850,60 +2027,102 @@ begin
 end;
 {$ENDIF}
 
+// arsech(x) = ln(1+sqrt(1-x^2)) - ln(x); +Inf for x=0
+function FloatArcSecH(x : float) : float;
+begin
+  if IsNan(x) then
+    FloatArcSecH:=x
+  else if x=0.0 then
+    FloatArcSecH:=Infinity
+  else
+    FloatArcSecH:=lnxp1(sqrt((1.0-x)*(1.0+x)))-ln(x);
+end;
+
+// arcsch(x) = sign(x)*arsinh(1/abs(x)), without forming 1/x for abs(x)<1; +-Inf for x=+-0
+function FloatArcCscH(x : float) : float;
+var
+  ax, z: float;
+begin
+  if IsNan(x) then
+    exit(x);
+  ax:=abs(x);
+  if ax=0.0 then
+    z:=Infinity
+  else if ax>=1.0 then
+    begin
+      z:=1.0/ax;
+      z:=lnxp1(z+z*z/(1.0+sqrt(1.0+z*z)));
+    end
+  else
+    z:=ln(1.0+sqrt(1.0+ax*ax))-ln(ax);
+  FloatArcCscH:=copysign(z,x);
+end;
+
+// arcoth(x) = sign(x)*0.5*ln(1+2/(abs(x)-1)); +-Inf for x=+-1
+function FloatArcCotH(x : float) : float;
+begin
+  if IsNan(x) then
+    FloatArcCotH:=x
+  else if abs(x)=1.0 then
+    FloatArcCotH:=copysign(Infinity,x)
+  else
+    FloatArcCotH:=copysign(0.5*lnxp1(2.0/(abs(x)-1.0)),x);
+end;
+
 {$ifdef FPC_HAS_TYPE_SINGLE}
 function ArcSecH(X : Single): Single;
 begin
-  ArcSecH:=ln((1+(sqrt(1.0-sqr(X))))/X);  //replacing division inside ln() by subtracting 2 ln()'s seems to be slower
+  ArcSecH:=FloatArcSecH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function ArcSecH(X : Double): Double;
 begin
-  ArcSecH:=ln((1+(sqrt(1.0-sqr(X))))/X);
+  ArcSecH:=FloatArcSecH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function ArcSecH(X : Extended): Extended;
 begin
-  ArcSecH:=ln((1+(sqrt(1.0-sqr(X))))/X);
+  ArcSecH:=FloatArcSecH(X);
 end;
 {$ENDIF}
 
 {$ifdef FPC_HAS_TYPE_SINGLE}
 function ArcCscH(X: Single): Single;
 begin
-  ArcCscH:=ln((1.0/X)+sqrt(1.0/(sqr(x))+1.0));
+  ArcCscH:=FloatArcCscH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function ArcCscH(X: Double): Double;
 begin
-  ArcCscH:=ln((1.0/X)+sqrt(1.0/(sqr(x))+1.0));
+  ArcCscH:=FloatArcCscH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function ArcCscH(X: Extended): Extended;
 begin
-  ArcCscH:=ln((1.0/X)+sqrt(1.0/(sqr(x))+1.0));
+  ArcCscH:=FloatArcCscH(X);
 end;
 {$ENDIF}
 
 {$ifdef FPC_HAS_TYPE_SINGLE}
 function ArcCotH(X: Single): Single;
 begin
-  ArcCotH:=0.5*ln((x + 1.0)/(x - 1.0));
+  ArcCotH:=FloatArcCotH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function ArcCotH(X: Double): Double;
 begin
-  ArcCotH:=0.5*ln((x + 1.0)/(x - 1.0));
+  ArcCotH:=FloatArcCotH(X);
 end;
 {$ENDIF}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
 function ArcCotH(X: Extended): Extended;
 begin
-  ArcCotH:=0.5*ln((x + 1.0)/(x - 1.0));
+  ArcCotH:=FloatArcCotH(X);
 end;
 {$ENDIF}
 
@@ -1912,6 +2131,10 @@ function hypot(x,y : float) : float;
   begin
     x:=abs(x);
     y:=abs(y);
+    if IsInfinite(x) or IsInfinite(y) then
+      exit(Infinity);
+    if IsNan(x) or IsNan(y) then
+      exit(NaN);
     if (x>y) then
       hypot:=x*sqrt(1.0+sqr(y/x))
     else if (x>0.0) then
@@ -1942,6 +2165,8 @@ function lnxp1(x : float) : float;
   var
     y: float;
   begin
+    if IsNan(x) then
+      exit(x);
     if (x>=4.0) then
       lnxp1:=ln(1.0+x)
     else
@@ -2254,12 +2479,15 @@ function Ldexp(X: single; p: integer): single;
     end else
     begin
       TSingleRec(result).Exp := 0;
-      if xp >= -TSingleRec.Bias + 2 - 23 then
+      if xp >= -TSingleRec.Bias + 2 - 24 then
       begin
         // Denormalized.
         M := TSingleRec(result).Frac or uint32(1) shl 23;
         sh := -TSingleRec.Bias + 1 - xp;
-        TSingleRec(result).Frac := M shr (sh + 1) + TieToEven(M shr sh and 3, M and (uint32(1) shl sh - 1) <> 0);
+        M := M shr (sh + 1) + TieToEven(M shr sh and 3, M and (uint32(1) shl sh - 1) <> 0);
+        // Rounding up to 1 shl 23 gives the smallest normal number.
+        TSingleRec(result).Exp := M shr 23;
+        TSingleRec(result).Frac := M;
       end else
         // Underflow.
         TSingleRec(result).Frac := 0;
@@ -2323,12 +2551,15 @@ function Ldexp(X: double; p: integer): double;
     end else
     begin
       TDoubleRec(result).Exp := 0;
-      if xp >= -TDoubleRec.Bias + 2 - 52 then
+      if xp >= -TDoubleRec.Bias + 2 - 53 then
       begin
         // Denormalized.
         M := TDoubleRec(result).Frac or uint64(1) shl 52;
-        sh := -TSingleRec.Bias + 1 - xp;
-        TDoubleRec(result).Frac := M shr (sh + 1) + TieToEven(M shr sh and 3, M and (uint64(1) shl sh - 1) <> 0);
+        sh := -TDoubleRec.Bias + 1 - xp;
+        M := M shr (sh + 1) + TieToEven(M shr sh and 3, M and (uint64(1) shl sh - 1) <> 0);
+        // Rounding up to 1 shl 52 gives the smallest normal number.
+        TDoubleRec(result).Exp := M shr 52;
+        TDoubleRec(result).Frac := M;
       end else
         // Underflow.
         TDoubleRec(result).Frac := 0;
@@ -2390,14 +2621,15 @@ function Ldexp(X: extended; p: integer): extended;
       TExtended80Rec(result).Exp := 2 * TExtended80Rec.Bias + 1;
       TExtended80Rec(result).Frac := uint64(1) shl 63;
     end
-    else if xp >= -TExtended80Rec.Bias + 2 - 63 then
+    else if xp >= -TExtended80Rec.Bias + 2 - 64 then
     begin
       // Denormalized... usually.
       // Mantissa of subnormal 'extended' (Exp = 0) must always start with 0.
       // If the calculated mantissa starts with 1, extended instead becomes normalized with Exp = 1.
       M := TExtended80Rec(result).Frac;
       sh := -TExtended80Rec.Bias + 1 - xp;
-      M := M shr (sh + 1) + TieToEven(M shr sh and 3, M and (uint64(1) shl sh - 1) <> 0);
+      // Two-step shift for sh+1=64.
+      M := M shr sh shr 1 + TieToEven(M shr sh and 3, M and (uint64(1) shl sh - 1) <> 0);
       TExtended80Rec(result).Exp := M shr 63;
       TExtended80Rec(result).Frac := M;
     end else
@@ -3614,6 +3846,7 @@ Const
   SZeroResolution = Single(1E-4);
 
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsZero(const A: Single; Epsilon: Single): Boolean;
 
 begin
@@ -3627,6 +3860,7 @@ function IsZero(const A: Single): Boolean;inline;
 begin
   Result:=IsZero(A,single(SZeroResolution));
 end;
+{$endif FPC_HAS_TYPE_SINGLE}
 
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsZero(const A: Double; Epsilon: Double): Boolean;
@@ -3671,10 +3905,12 @@ type
     w: word;
   end;
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsNan(const d : Single): Boolean; overload;
   begin
     result:=(longword(d) and $7fffffff)>$7f800000;
   end;
+{$endif FPC_HAS_TYPE_SINGLE}
 
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsNan(const d : Double): Boolean;
@@ -3710,10 +3946,12 @@ function IsNan(const d : Extended): Boolean; overload;
   end;
 {$endif FPC_HAS_TYPE_EXTENDED}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function IsInfinite(const d : Single): Boolean; overload;
   begin
     result:=(longword(d) and $7fffffff)=$7f800000;
   end;
+{$endif FPC_HAS_TYPE_SINGLE}
 
 {$ifdef FPC_HAS_TYPE_DOUBLE}
 function IsInfinite(const d : Double): Boolean; overload;
@@ -3806,6 +4044,7 @@ begin
 end;
 {$endif FPC_HAS_TYPE_DOUBLE}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
 function SameValue(const A, B: Single): Boolean;inline;
 
 begin
@@ -3822,49 +4061,271 @@ begin
   else
     Result:=((B-A)<=Epsilon);
 end;
+{$endif FPC_HAS_TYPE_SINGLE}
+
+
+function NextAfter(const X, Y: Single): Single;
+
+var
+  lRec: TSingleRec;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsNan(Y) or (X=Y) then
+    Exit(Y);
+  lRec.Value:=X;
+  if (lRec.Data and $7FFFFFFF)=0 then
+    begin
+    lRec.Data:=1;
+    if Y<X then
+      lRec.Data:=lRec.Data or $80000000;
+    end
+  else if (X<Y)=(X>0) then
+    Inc(lRec.Data)
+  else
+    Dec(lRec.Data);
+  Result:=lRec.Value;
+end;
+
+
+function NextUp(const X: Single): Single;
+
+begin
+  Result:=NextAfter(X,Single(Infinity));
+end;
+
+
+function NextDown(const X: Single): Single;
+
+begin
+  Result:=NextAfter(X,Single(NegInfinity));
+end;
+
+
+function ULP(const X: Single): Single;
+
+var
+  lAbs, lNext: Single;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsInfinite(X) then
+    Exit(Single(Infinity));
+  lAbs:=Abs(X);
+  lNext:=NextUp(lAbs);
+  if IsInfinite(lNext) then
+    Result:=lAbs-NextDown(lAbs)
+  else
+    Result:=lNext-lAbs;
+end;
+
+
+{$ifdef FPC_HAS_TYPE_DOUBLE}
+{ Bits of D as a QWord with the sign in bit 63. }
+function DoubleToBits(const D: Double): QWord; inline;
+
+var
+  lRec: TDoubleRec;
+
+begin
+  lRec.Value:=D;
+{$ifdef FPC_DOUBLE_HILO_SWAPPED}
+  Result:=(lRec.Data shl 32) or (lRec.Data shr 32);
+{$else FPC_DOUBLE_HILO_SWAPPED}
+  Result:=lRec.Data;
+{$endif FPC_DOUBLE_HILO_SWAPPED}
+end;
+
+
+{ Double whose bits are B, with the sign in bit 63. }
+function BitsToDouble(const B: QWord): Double; inline;
+
+var
+  lRec: TDoubleRec;
+
+begin
+{$ifdef FPC_DOUBLE_HILO_SWAPPED}
+  lRec.Data:=(B shl 32) or (B shr 32);
+{$else FPC_DOUBLE_HILO_SWAPPED}
+  lRec.Data:=B;
+{$endif FPC_DOUBLE_HILO_SWAPPED}
+  Result:=lRec.Value;
+end;
+
+
+function NextAfter(const X, Y: Double): Double;
+
+var
+  lBits: QWord;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsNan(Y) or (X=Y) then
+    Exit(Y);
+  lBits:=DoubleToBits(X);
+  if (lBits and QWord($7FFFFFFFFFFFFFFF))=0 then
+    begin
+    lBits:=1;
+    if Y<X then
+      lBits:=lBits or QWord($8000000000000000);
+    end
+  else if (X<Y)=(X>0) then
+    Inc(lBits)
+  else
+    Dec(lBits);
+  Result:=BitsToDouble(lBits);
+end;
+
+
+function NextUp(const X: Double): Double;
+
+begin
+  Result:=NextAfter(X,Double(Infinity));
+end;
+
+
+function NextDown(const X: Double): Double;
+
+begin
+  Result:=NextAfter(X,Double(NegInfinity));
+end;
+
+
+function ULP(const X: Double): Double;
+
+var
+  lAbs, lNext: Double;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsInfinite(X) then
+    Exit(Double(Infinity));
+  lAbs:=Abs(X);
+  lNext:=NextUp(lAbs);
+  if IsInfinite(lNext) then
+    Result:=lAbs-NextDown(lAbs)
+  else
+    Result:=lNext-lAbs;
+end;
+{$endif FPC_HAS_TYPE_DOUBLE}
+
+
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function NextAfter(const X, Y: Extended): Extended;
+
+var
+  lRec: TExtended80Rec;
+  lExp: Word;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsNan(Y) or (X=Y) then
+    Exit(Y);
+  lRec.Value:=X;
+  lExp:=lRec._Exp and $7FFF;
+  if (lExp=0) and (lRec.Frac=0) then
+    begin
+    lRec.Frac:=1;
+    if Y<X then
+      lRec._Exp:=$8000
+    else
+      lRec._Exp:=0;
+    end
+  else if (X<Y)=(X>0) then
+    begin
+    // Away from zero; the integer bit of the mantissa is explicit
+    if lRec.Frac=QWord($FFFFFFFFFFFFFFFF) then
+      begin
+      lRec.Frac:=QWord($8000000000000000);
+      Inc(lRec._Exp);
+      end
+    else
+      begin
+      Inc(lRec.Frac);
+      if (lExp=0) and (lRec.Frac=QWord($8000000000000000)) then
+        Inc(lRec._Exp);
+      end;
+    end
+  else
+    begin
+    // Towards zero
+    if (lRec.Frac=QWord($8000000000000000)) and (lExp>0) then
+      begin
+      Dec(lRec._Exp);
+      if lExp>1 then
+        lRec.Frac:=QWord($FFFFFFFFFFFFFFFF)
+      else
+        lRec.Frac:=QWord($7FFFFFFFFFFFFFFF);
+      end
+    else
+      Dec(lRec.Frac);
+    end;
+  Result:=lRec.Value;
+end;
+
+
+function NextUp(const X: Extended): Extended;
+
+begin
+  Result:=NextAfter(X,Extended(Infinity));
+end;
+
+
+function NextDown(const X: Extended): Extended;
+
+begin
+  Result:=NextAfter(X,Extended(NegInfinity));
+end;
+
+
+function ULP(const X: Extended): Extended;
+
+var
+  lAbs, lNext: Extended;
+
+begin
+  if IsNan(X) then
+    Exit(X);
+  if IsInfinite(X) then
+    Exit(Extended(Infinity));
+  lAbs:=Abs(X);
+  lNext:=NextUp(lAbs);
+  if IsInfinite(lNext) then
+    Result:=lAbs-NextDown(lAbs)
+  else
+    Result:=lNext-lAbs;
+end;
+{$endif FPC_HAS_TYPE_EXTENDED}
 
 // Some CPUs probably allow a faster way of doing this in a single operation...
 // There we should define  FPC_MATH_HAS_CPUDIVMOD in the header mathuh.inc and implement it using asm.
 {$ifndef FPC_MATH_HAS_DIVMOD}
 procedure DivMod(Dividend: LongInt; Divisor: Word; var Result, Remainder: Word);
+
+var
+  lQuotient : LongInt;
 begin
-  if Dividend < 0 then
-    begin
-      { Use DivMod with >=0 dividend }
-	  Dividend:=-Dividend;
-      { The documented behavior of Pascal's div/mod operators and DivMod
-        on negative dividends is to return Result closer to zero and
-        a negative Remainder. Which means that we can just negate both
-        Result and Remainder, and all it's Ok. }
-      Result:=-(Dividend Div Divisor);
-      Remainder:=-(Dividend+(Result*Divisor));
-    end
-  else
-    begin
-	  Result:=Dividend Div Divisor;
-      Remainder:=Dividend-(Result*Divisor);
-	end;
+  { Result and Remainder are the low 16 bits of the LongInt quotient and remainder }
+  lQuotient:=Dividend Div Divisor;
+  Result:=lQuotient;
+  Remainder:=Dividend-(lQuotient*Divisor);
 end;
 
 
 procedure DivMod(Dividend: LongInt; Divisor: Word; var Result, Remainder: SmallInt);
+
+var
+  lQuotient : LongInt;
 begin
-  if Dividend < 0 then
-    begin
-      { Use DivMod with >=0 dividend }
-	  Dividend:=-Dividend;
-      { The documented behavior of Pascal's div/mod operators and DivMod
-        on negative dividends is to return Result closer to zero and
-        a negative Remainder. Which means that we can just negate both
-        Result and Remainder, and all it's Ok. }
-      Result:=-(Dividend Div Divisor);
-      Remainder:=-(Dividend+(Result*Divisor));
-    end
-  else
-    begin
-	  Result:=Dividend Div Divisor;
-      Remainder:=Dividend-(Result*Divisor);
-	end;
+  { Result and Remainder are the low 16 bits of the LongInt quotient and remainder }
+  lQuotient:=Dividend Div Divisor;
+  Result:=lQuotient;
+  Remainder:=Dividend-(lQuotient*Divisor);
 end;
 
 
@@ -3876,25 +4337,29 @@ end;
 
 
 procedure DivMod(Dividend: LongInt; Divisor: LongInt; var Result, Remainder: LongInt);
+
 begin
-  if Dividend < 0 then
-    begin
-      { Use DivMod with >=0 dividend }
-      Dividend:=-Dividend;
-      { The documented behavior of Pascal's div/mod operators and DivMod
-        on negative dividends is to return Result closer to zero and
-        a negative Remainder. Which means that we can just negate both
-        Result and Remainder, and all it's Ok. }
-      Result:=-(Dividend Div Divisor);
-      Remainder:=-(Dividend+(Result*Divisor));
-    end
-  else
-    begin
-      Result:=Dividend Div Divisor;
-      Remainder:=Dividend-(Result*Divisor);
-    end;
+  Result:=Dividend Div Divisor;
+  Remainder:=Dividend-(Result*Divisor);
 end;
 {$endif FPC_MATH_HAS_DIVMOD}
+
+
+procedure DivMod(Dividend: QWord; Divisor: QWord; var Result, Remainder: QWord);
+
+begin
+  Result:=Dividend Div Divisor;
+  Remainder:=Dividend-(Result*Divisor);
+end;
+
+
+procedure DivMod(Dividend: Int64; Divisor: Int64; var Result, Remainder: Int64);
+
+begin
+  Result:=Dividend Div Divisor;
+  Remainder:=Dividend-(Result*Divisor);
+end;
+
 
 { Floating point modulo}
 {$ifdef FPC_HAS_TYPE_SINGLE}
@@ -4052,11 +4517,16 @@ end;
 function RoundTo(const AValue: Double; const Digits: TRoundToRange): Double;
 
 var
-  RV : Double;
+  RV, Q : Double;
 
 begin
   RV:=IntPower(10,Digits);
-  Result:=Round(AValue/RV)*RV;
+  Q:=AValue/RV;
+  // 2^52: from here on every Double is an integer
+  if IsNan(Q) or (Abs(Q)>=4503599627370496.0) then
+    Result:=AValue
+  else
+    Result:=Round(Q)*RV;
 end;
 {$endif}
 
@@ -4064,11 +4534,16 @@ end;
 function RoundTo(const AVAlue: Extended; const Digits: TRoundToRange): Extended;
 
 var
-  RV : Extended;
+  RV, Q : Extended;
 
 begin
   RV:=IntPower(10,Digits);
-  Result:=Round(AValue/RV)*RV;
+  Q:=AValue/RV;
+  // 2^63: outside the Int64 range of Round every Extended is an integer
+  if IsNan(Q) or (Abs(Q)>=9223372036854775808.0) then
+    Result:=AValue
+  else
+    Result:=Round(Q)*RV;
 end;
 {$endif}
 
@@ -4076,11 +4551,16 @@ end;
 function RoundTo(const AValue: Single; const Digits: TRoundToRange): Single;
 
 var
-  RV : Single;
+  RV, Q : Single;
 
 begin
   RV:=IntPower(10,Digits);
-  Result:=Round(AValue/RV)*RV;
+  Q:=AValue/RV;
+  // 2^23: from here on every Single is an integer
+  if IsNan(Q) or (Abs(Q)>=8388608.0) then
+    Result:=AValue
+  else
+    Result:=Round(Q)*RV;
 end;
 {$endif}
 {$ifdef FPC_USE_PC24_MATH}
@@ -4132,10 +4612,26 @@ begin
 end;
 {$endif}
 
+{$ifdef FPC_HAS_TYPE_SINGLE}
+function RandomFrom(const AValues: array of Single): Single; overload;
+begin
+  result:=AValues[random(High(AValues)+1)];
+end;
+{$endif}
+
+{$ifdef FPC_HAS_TYPE_DOUBLE}
 function RandomFrom(const AValues: array of Double): Double; overload;
 begin
   result:=AValues[random(High(AValues)+1)];
 end;
+{$endif}
+
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function RandomFrom(const AValues: array of Extended): Extended; overload;
+begin
+  result:=AValues[random(High(AValues)+1)];
+end;
+{$endif}
 
 function RandomFrom(const AValues: array of Integer): Integer; overload;
 begin

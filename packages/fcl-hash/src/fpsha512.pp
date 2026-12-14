@@ -41,7 +41,7 @@ Type
     procedure Compress;
     procedure Final;
     procedure Init(Use384 : Boolean = False);
-    procedure Update(PBuf: PByte; Size: UInt32); overload;
+    procedure Update(PBuf: PByte; Size: SizeUInt); overload;
     procedure Update(const Value: TBytes); overload;
 {$IFDEF DEBUGSHA}
   private
@@ -60,9 +60,10 @@ Type
     function IsEqual(const ADigest: TSHA512Digest): Boolean;
     procedure OutputHexa(out Result: AnsiString);
     procedure Compress;
+    // Finish the hash: the result is in Digest and the internal state is cleared. Call Init before hashing again.
     procedure Final;
     procedure Init;
-    procedure Update(PBuf: PByte; Size: UInt32); overload;
+    procedure Update(PBuf: PByte; Size: SizeUInt); overload;
     procedure Update(const Value: TBytes); overload;
     // Calculate SHA512, return digest as bytes.
     class procedure DigestBytes(const Value: TBytes; out Result: TBytes) ; static;
@@ -71,8 +72,9 @@ Type
     // Calculate  SHA512, return digest as HEX encoded string
     class procedure DigestHexa(const Value: TBytes; out Result: AnsiString); static;
     // HMAC using SHA512 as hash
-    Class function HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; var aDigest: TSHA512Digest): Boolean; overload; static;
-    class function HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; Data2: PByte; DataSize2: UInt32; Data3: PByte; DataSize3: UInt32; var aDigest: TSHA512Digest): Boolean; overload; static;
+    Class function HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; var aDigest: TSHA512Digest): Boolean; overload; static;
+    // HMAC of Data, Data2 and Data3 in that order. False with a zero aDigest when a pointer is nil with a non-zero size
+    class function HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; Data2: PByte; DataSize2: SizeUInt; Data3: PByte; DataSize3: SizeUInt; var aDigest: TSHA512Digest): Boolean; overload; static;
     // Calculate HMacSHA512, return digest as hex string.
     class function HMACHexa(const Key, Data: TBytes; out SignatureHexa: AnsiString): Boolean; overload; static;
     // Calculate SHA512 from a stream, return digest.
@@ -86,6 +88,9 @@ Type
     class Function StreamBase64(aStream: TStream; isURL : Boolean): AnsiString; static; overload;
     // HKDF : Derive key of desired length from a salt,input key and info  (RF5869, using HMACSHA512) .
     class function HKDF(const Salt, IKM, Info: TBytes; var Output: TBytes; const DesiredLen: Integer): Boolean; static;
+    // PBKDF2 (RFC 8018) with HMACSHA512: derive DesiredLen bytes from Password and Salt in Iterations rounds.
+    // False with an empty Output when Iterations is less than 1 or DesiredLen is negative.
+    class function PBKDF2(const Password, Salt: TBytes; Iterations: Integer; var Output: TBytes; const DesiredLen: Integer): Boolean; static;
   end;
 
   TSHA384Digest = packed array[0..47] of Byte;
@@ -98,9 +103,10 @@ Type
     function IsEqual(const ADigest: TSHA384Digest): Boolean;
     procedure OutputHexa(out Result: AnsiString);
     procedure Compress;
+    // Finish the hash: the result is in Digest and the internal state is cleared. Call Init before hashing again.
     procedure Final;
     procedure Init;
-    procedure Update(PBuf: PByte; Size: UInt32); overload;
+    procedure Update(PBuf: PByte; Size: SizeUInt); overload;
     procedure Update(const Value: TBytes); overload;
     // Calculate SHA384, return digest as bytes.
     class procedure DigestBytes(const Value: TBytes; out Result: TBytes) ; static;
@@ -109,8 +115,9 @@ Type
     // Calculate  SHA384, return digest as HEX encoded string
     class procedure DigestHexa(const Value: TBytes; out Result: AnsiString); static;
     // HMAC using SHA384 as hash
-    Class function HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; var aDigest: TSHA384Digest): Boolean; overload; static;
-    class function HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; Data2: PByte; DataSize2: UInt32; Data3: PByte; DataSize3: UInt32; var aDigest: TSHA384Digest): Boolean; overload; static;
+    Class function HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; var aDigest: TSHA384Digest): Boolean; overload; static;
+    // HMAC of Data, Data2 and Data3 in that order. False with a zero aDigest when a pointer is nil with a non-zero size
+    class function HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; Data2: PByte; DataSize2: SizeUInt; Data3: PByte; DataSize3: SizeUInt; var aDigest: TSHA384Digest): Boolean; overload; static;
     // Calculate HMacSHA384, return digest as hex string.
     class function HMACHexa(const Key, Data: TBytes; out SignatureHexa: AnsiString): Boolean; overload; static;
     // Calculate SHA384 from a stream, return digest.
@@ -210,15 +217,15 @@ begin
   Update(PByte(Value), System.Length(Value));
 end;
 
-procedure TSHA512Base.Update(PBuf: PByte; Size: UInt32);
+procedure TSHA512Base.Update(PBuf: PByte; Size: SizeUInt);
 var
-  Len: UInt32;
+  Len: SizeUInt;
 begin
-  Inc(TotalLength, Int64(UInt32(Size)) * 8);
+  Inc(TotalLength, Int64(Size) * 8);
   while Size > 0 do
   begin
     Len:=Sizeof(Buffer)-Index;
-    if Len <= UInt32(Size) then
+    if Len <= Size then
     begin
       Move(PBuf^, Buffer[Index], Len);
       Dec(Size, Len);
@@ -241,16 +248,18 @@ Var
 
 begin
   Buffer[Index] := $80;
-  FillChar(Buffer[Index+1], SizeOf(Buffer)-Index-1, 0);
+  if Index < SizeOf(Buffer)-1 then
+    FillChar(Buffer[Index+1], SizeOf(Buffer)-Index-1, 0);
   if Index >= 112 then
     Compress;
   PQWord(@Buffer[112])^ := 0;
-  PQWord(@Buffer[120])^ := SwapEndian(TotalLength);
+  PQWord(@Buffer[120])^ := NtoBE(QWord(TotalLength));
   Compress;
   For I:=0 to 7 do
     Context[i] := NtoBE(Context[i]);
 end;
 
+{$push}{$R-}{$Q-}
 procedure TSHA512Base.Compress;
 
 const
@@ -386,6 +395,7 @@ begin
   FillChar(Buffer,Sizeof(Buffer),0);
   {$IFDEF DEBUGSHA} DumpHash;{$ENDIF}
 end;
+{$pop}
 
 
 { ----------------------------------------------------------------------
@@ -412,19 +422,16 @@ procedure TSHA512.Final;
 begin
   Base.Final;
   Move(Base.Context, Digest, Sizeof(Digest));
+  FillChar(Base, SizeOf(Base), 0);
 end;
 
 
 function TSHA512.IsEqual(const ADigest: TSHA512Digest): Boolean;
-var
-  Left, Right: TBytes;
 begin
-  Left:=BytesFromVar(@ADigest, SizeOf(ADigest));
-  Right:=BytesFromVar(@Self.Digest, SizeOf(Self.Digest));
-  Result:=CompareMem(Pointer(Left), Pointer(Right),System.Length(Left));
+  Result:=ConstantTimeEqual(@ADigest, @Self.Digest, SizeOf(ADigest));
 end;
 
-procedure TSHA512.Update(PBuf: PByte; Size: UInt32);
+procedure TSHA512.Update(PBuf: PByte; Size: SizeUInt);
 
 begin
   Base.Update(PBuf,Size);
@@ -479,7 +486,7 @@ begin
   BytesToHexStr(Result,PByte(@Self.Digest),SizeOf(Self.Digest));
 end;
 
-class function TSHA512.HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; var aDigest: TSHA512Digest): Boolean;
+class function TSHA512.HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; var aDigest: TSHA512Digest): Boolean;
 begin
   Result := HMAC(Key, KeySize, Data, DataSize, nil, 0, nil, 0, aDigest);
 end;
@@ -491,7 +498,7 @@ The SHA512 HMAC algorithm is:
        oPad is the byte $5c repeated 128 times
  If Key is more than 128 bytes it will be hashed to Key = SHA512(Key) instead
  If Key is less than 128 bytes it will be padded with zeros }
-class function TSHA512.HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; Data2: PByte; DataSize2: UInt32; Data3: PByte; DataSize3: UInt32; var aDigest: TSHA512Digest): Boolean;
+class function TSHA512.HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; Data2: PByte; DataSize2: SizeUInt; Data3: PByte; DataSize3: SizeUInt; var aDigest: TSHA512Digest): Boolean;
 
 Type
   TBuf128 = array[0..127] of Byte;
@@ -502,6 +509,12 @@ var
   SHA512, SHA512_: TSHA512;
 begin
   Result:=False;
+  if ((Key = nil) and (KeySize > 0)) or ((Data = nil) and (DataSize > 0))
+     or ((Data2 = nil) and (DataSize2 > 0)) or ((Data3 = nil) and (DataSize3 > 0)) then
+  begin
+    FillChar(aDigest, SizeOf(aDigest), 0);
+    Exit;
+  end;
   KeyBuffer:=Default(TBuf128);
   SHA512.Init;
   if KeySize > 128 then
@@ -531,13 +544,15 @@ begin
   SHA512_.Update(@SHA512.Digest, SizeOf(SHA512.Digest));
   SHA512_.Final;
   System.Move(SHA512_.Digest, aDigest, SizeOf(aDigest));
-// FillChar(KeyDigest, SizeOf(TSHA1Digest),0);
-// FillChar(KeyBuffer, SizeOf(TSHA1ByteBuffer),0);
-// FillChar(PadBuffer, SizeOf(TSHA1ByteBuffer),0);
+  // Clear key material
+  FillChar(KeyBuffer, SizeOf(KeyBuffer), 0);
+  FillChar(PadBuffer, SizeOf(PadBuffer), 0);
+  FillChar(SHA512, SizeOf(SHA512), 0);
+  FillChar(SHA512_, SizeOf(SHA512_), 0);
   Result:=True;
 end;
 
-// @Result[64]
+// @Result[128]
 class function TSHA512.HMACHexa(const Key, Data: TBytes; out SignatureHexa: AnsiString): Boolean; overload;
 var
   aDigest: TSHA512Digest;
@@ -554,13 +569,15 @@ class procedure TSHA512.Stream(aStream: TStream; out aDigest: TSHA512Digest);
 
 var
   aLen : LongInt;
-  lBuffer: array[0 .. 64*1024 - 1] of Byte;
+  lBuffer: TBytes;
   SHA512: TSHA512;
 
 begin
+  lBuffer:=Nil;
+  SetLength(lBuffer,64*1024);
   SHA512.Init;
   repeat
-     aLen:=aStream.Read(lBuffer, Length(lBuffer));
+     aLen:=aStream.Read(lBuffer[0], System.Length(lBuffer));
      if aLen>0 then
        SHA512.Update(PByte(lBuffer),aLen);
   until aLen=0;
@@ -623,24 +640,117 @@ var
 begin
   PRK:=Default(TSHA512Digest);
   T:=Default(TSHA512Digest);
-  Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
-  if not Result then
-    Exit;
-  Round := 1;
-  while System.Length(Output) < DesiredLen do
-  begin
-    if System.Length(Output) = 0 then
-      Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
-    else
-      Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+  Output:=[];
+  // RFC 5869: at most 255 blocks
+  if (DesiredLen<0) or (DesiredLen>255*SizeOf(T)) then
+    Exit(False);
+  try
+    Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
     if not Result then
       Exit;
-    Inc(Round);
-    Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
-    if Length(Output) >= DesiredLen then
-      Break;
+    Round := 1;
+    while System.Length(Output) < DesiredLen do
+    begin
+      if System.Length(Output) = 0 then
+        Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
+      else
+        Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+      if not Result then
+        Exit;
+      Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
+      if Length(Output) >= DesiredLen then
+        Break;
+      Inc(Round);
+    end;
+    SetLength(Output,DesiredLen);
+  finally
+    FillChar(PRK,SizeOf(PRK),0);
+    FillChar(T,SizeOf(T),0);
   end;
-  SetLength(Output,DesiredLen);
+end;
+
+class function TSHA512.PBKDF2(const Password, Salt: TBytes; Iterations: Integer; var Output: TBytes; const DesiredLen: Integer): Boolean;
+
+var
+  lKey, lPad: THashBuffer;
+  lInner, lOuter, lCtx: TSHA512;
+  lU, lT: TSHA512Digest;
+  lCounter: array[0..3] of Byte;
+  lBlock: UInt32;
+  lPos, lCount, I, J: Integer;
+
+  // HMAC of Data1 followed by Data2 into lU, from the keyed inner and outer states.
+  procedure Mac(Data1: PByte; Size1: SizeUInt; Data2: PByte; Size2: SizeUInt);
+
+  begin
+    lCtx:=lInner;
+    lCtx.Update(Data1,Size1);
+    lCtx.Update(Data2,Size2);
+    lCtx.Final;
+    lU:=lCtx.Digest;
+    lCtx:=lOuter;
+    lCtx.Update(@lU,SizeOf(lU));
+    lCtx.Final;
+    lU:=lCtx.Digest;
+  end;
+
+begin
+  Output:=[];
+  if (Iterations<1) or (DesiredLen<0) then
+    Exit(False);
+  lKey:=Default(THashBuffer);
+  if System.Length(Password)>SizeOf(lKey) then
+    begin
+    lCtx.Init;
+    lCtx.Update(Password);
+    lCtx.Final;
+    System.Move(lCtx.Digest,lKey,SizeOf(lCtx.Digest));
+    end
+  else if System.Length(Password)>0 then
+    System.Move(Password[0],lKey,System.Length(Password));
+  try
+    for I:=0 to High(lPad) do
+      lPad[I]:=lKey[I] xor $36;
+    lInner.Init;
+    lInner.Update(@lPad,SizeOf(lPad));
+    for I:=0 to High(lPad) do
+      lPad[I]:=lKey[I] xor $5C;
+    lOuter.Init;
+    lOuter.Update(@lPad,SizeOf(lPad));
+    SetLength(Output,DesiredLen);
+    lPos:=0;
+    lBlock:=1;
+    while lPos<DesiredLen do
+      begin
+      lCounter[0]:=Byte(lBlock shr 24);
+      lCounter[1]:=Byte(lBlock shr 16);
+      lCounter[2]:=Byte(lBlock shr 8);
+      lCounter[3]:=Byte(lBlock);
+      Mac(PByte(Salt),System.Length(Salt),@lCounter,SizeOf(lCounter));
+      lT:=lU;
+      for I:=2 to Iterations do
+        begin
+        Mac(@lU,SizeOf(lU),nil,0);
+        for J:=0 to High(lT) do
+          lT[J]:=lT[J] xor lU[J];
+        end;
+      lCount:=DesiredLen-lPos;
+      if lCount>SizeOf(lT) then
+        lCount:=SizeOf(lT);
+      System.Move(lT,Output[lPos],lCount);
+      Inc(lPos,lCount);
+      Inc(lBlock);
+      end;
+    Result:=True;
+  finally
+    FillChar(lKey,SizeOf(lKey),0);
+    FillChar(lPad,SizeOf(lPad),0);
+    FillChar(lInner,SizeOf(lInner),0);
+    FillChar(lOuter,SizeOf(lOuter),0);
+    FillChar(lCtx,SizeOf(lCtx),0);
+    FillChar(lU,SizeOf(lU),0);
+    FillChar(lT,SizeOf(lT),0);
+  end;
 end;
 
 { ----------------------------------------------------------------------
@@ -666,19 +776,16 @@ procedure TSHA384.Final;
 begin
   Base.Final;
   Move(Base.Context, Digest, Sizeof(Digest));
+  FillChar(Base, SizeOf(Base), 0);
 end;
 
 
 function TSHA384.IsEqual(const ADigest: TSHA384Digest): Boolean;
-var
-  Left, Right: TBytes;
 begin
-  Left:=BytesFromVar(@ADigest, SizeOf(ADigest));
-  Right:=BytesFromVar(@Self.Digest, SizeOf(Self.Digest));
-  Result:=CompareMem(Pointer(Left), Pointer(Right),System.Length(Left));
+  Result:=ConstantTimeEqual(@ADigest, @Self.Digest, SizeOf(ADigest));
 end;
 
-procedure TSHA384.Update(PBuf: PByte; Size: UInt32);
+procedure TSHA384.Update(PBuf: PByte; Size: SizeUInt);
 
 begin
   Base.Update(PBuf,Size);
@@ -733,7 +840,7 @@ begin
   BytesToHexStr(Result,PByte(@Self.Digest),SizeOf(Self.Digest));
 end;
 
-class function TSHA384.HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; var aDigest: TSHA384Digest): Boolean;
+class function TSHA384.HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; var aDigest: TSHA384Digest): Boolean;
 begin
   Result := HMAC(Key, KeySize, Data, DataSize, nil, 0, nil, 0, aDigest);
 end;
@@ -745,7 +852,7 @@ The SHA384 HMAC algorithm is:
        oPad is the byte $5c repeated 128 times
  If Key is more than 128 bytes it will be hashed to Key = SHA384(Key) instead
  If Key is less than 128 bytes it will be padded with zeros }
-class function TSHA384.HMAC(Key: PByte; KeySize: UInt32; Data: PByte; DataSize: UInt32; Data2: PByte; DataSize2: UInt32; Data3: PByte; DataSize3: UInt32; var aDigest: TSHA384Digest): Boolean;
+class function TSHA384.HMAC(Key: PByte; KeySize: SizeUInt; Data: PByte; DataSize: SizeUInt; Data2: PByte; DataSize2: SizeUInt; Data3: PByte; DataSize3: SizeUInt; var aDigest: TSHA384Digest): Boolean;
 
 Type
   TBuf128 = array[0..127] of Byte;
@@ -756,6 +863,12 @@ var
   SHA384, SHA384_: TSHA384;
 begin
   Result:=False;
+  if ((Key = nil) and (KeySize > 0)) or ((Data = nil) and (DataSize > 0))
+     or ((Data2 = nil) and (DataSize2 > 0)) or ((Data3 = nil) and (DataSize3 > 0)) then
+  begin
+    FillChar(aDigest, SizeOf(aDigest), 0);
+    Exit;
+  end;
   KeyBuffer:=Default(TBuf128);
   SHA384.Init;
   if KeySize > 128 then
@@ -785,13 +898,15 @@ begin
   SHA384_.Update(@SHA384.Digest, SizeOf(SHA384.Digest));
   SHA384_.Final;
   System.Move(SHA384_.Digest, aDigest, SizeOf(aDigest));
-// FillChar(KeyDigest, SizeOf(TSHA1Digest),0);
-// FillChar(KeyBuffer, SizeOf(TSHA1ByteBuffer),0);
-// FillChar(PadBuffer, SizeOf(TSHA1ByteBuffer),0);
+  // Clear key material
+  FillChar(KeyBuffer, SizeOf(KeyBuffer), 0);
+  FillChar(PadBuffer, SizeOf(PadBuffer), 0);
+  FillChar(SHA384, SizeOf(SHA384), 0);
+  FillChar(SHA384_, SizeOf(SHA384_), 0);
   Result:=True;
 end;
 
-// @Result[64]
+// @Result[96]
 class function TSHA384.HMACHexa(const Key, Data: TBytes; out SignatureHexa: AnsiString): Boolean; overload;
 var
   aDigest: TSHA384Digest;
@@ -819,7 +934,7 @@ begin
   SHA384.Init;
   SetLength(lBuffer,BUFFER_SIZE);
   repeat
-     aLen:=aStream.Read(lBuffer, BUFFER_SIZE);
+     aLen:=aStream.Read(lBuffer[0], BUFFER_SIZE);
      if aLen = 0 then
        Break;
      SHA384.Update(PByte(lBuffer),aLen);
@@ -883,24 +998,33 @@ var
 begin
   PRK:=Default(TSHA384Digest);
   T:=Default(TSHA384Digest);
-  Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
-  if not Result then
-    Exit;
-  Round := 1;
-  while System.Length(Output) < DesiredLen do
-  begin
-    if System.Length(Output) = 0 then
-      Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
-    else
-      Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+  Output:=[];
+  // RFC 5869: at most 255 blocks
+  if (DesiredLen<0) or (DesiredLen>255*SizeOf(T)) then
+    Exit(False);
+  try
+    Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
     if not Result then
       Exit;
-    Inc(Round);
-    Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
-    if Length(Output) >= DesiredLen then
-      Break;
+    Round := 1;
+    while System.Length(Output) < DesiredLen do
+    begin
+      if System.Length(Output) = 0 then
+        Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
+      else
+        Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+      if not Result then
+        Exit;
+      Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
+      if Length(Output) >= DesiredLen then
+        Break;
+      Inc(Round);
+    end;
+    SetLength(Output,DesiredLen);
+  finally
+    FillChar(PRK,SizeOf(PRK),0);
+    FillChar(T,SizeOf(T),0);
   end;
-  SetLength(Output,DesiredLen);
 end;
 
 

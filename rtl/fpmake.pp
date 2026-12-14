@@ -72,6 +72,7 @@ begin
           AddInclude('sysfile.inc');
           AddInclude('sysres.inc');
           AddInclude('except.inc');
+          AddInclude('excreserve.inc');
           AddInclude('threadvr.inc');
           AddInclude('filerec.inc');
           AddInclude('textrec.inc');
@@ -100,6 +101,8 @@ begin
           AddInclude('flt_conv.inc');
           AddInclude('flt_core.inc');
           AddInclude('flt_pack.inc');
+          AddInclude('flt_exact.inc');
+          AddInclude('flt_pow10.inc');
           AddInclude('systhrd.inc',AllWindowsOSes+[Netware,Netwlibc,EMX,OS2]);
           // Unix implementations
           AddInclude('osdefs.inc',AllUnixOSes);
@@ -127,7 +130,7 @@ begin
       T.Dependencies.AddUnit('system');
     T:=P.Targets.AddUnit('macpas.pp');
       T.Dependencies.AddUnit('system');
-      T.Dependencies.AddUnit('math');
+      T.Dependencies.AddUnit('basemath');
 
     // Unix units
     T:=P.Targets.AddUnit('unixtype.pp',AllUnixOSes);
@@ -339,6 +342,7 @@ begin
       with T.Dependencies do
         begin
           AddUnit('system');
+          AddInclude('signals.inc');
         end;
     T:=P.Targets.AddUnit('messages.pp',AllWindowsOSes);
       T.IncludePath.Add('win/wininc');
@@ -484,9 +488,18 @@ begin
     T:=P.Targets.AddUnit('fgl.pp');
       T.Dependencies.AddUnit('sysutils');
       T.Dependencies.AddUnit('types');
+
+    T:=P.Targets.AddUnit('basemath.pp');
+      With T.Dependencies do
+        begin
+          AddUnit('objpas');
+          AddInclude('basemath.inc');
+        end;
+
     T:=P.Targets.AddUnit('math.pp');
       With T.Dependencies do
         begin
+          AddUnit('basemath');
           AddUnit('sysutils');
           AddInclude('mathu.inc');
         end;
@@ -526,6 +539,8 @@ begin
           AddUnit('unix');
           AddUnit('ctypes');
           AddUnit('dynlibs');
+          AddUnit('compareopts');
+          AddInclude('cwnonspc.inc');
         end;
 
     // Misc units
@@ -580,10 +595,12 @@ begin
 
     T:=P.Targets.AddUnit('unicodedata.pas');
     T:=P.Targets.AddUnit('unix/unixcp.pp', AllUnixOSes);
+    T:=P.Targets.AddUnit('compareopts.pp');
     T:=P.Targets.AddUnit('fpwidestring.pp');
       with T.Dependencies do
         begin
           AddUnit('unicodedata');
+          AddUnit('compareopts');
           AddUnit('windows',AllWindowsOSes);
           AddUnit('unixcp',AllUnixOSes);
           AddUnit('charset');

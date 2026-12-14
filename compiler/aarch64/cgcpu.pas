@@ -45,7 +45,8 @@ interface
         { simplifies "ref" so it can be used with "op". If "ref" can be used
           with a different load/Store operation that has the same meaning as the
           original one, "op" will be replaced with the alternative }
-        procedure make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister);
+        procedure make_simple_ref(list: TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister;
+         allowpageoffset: boolean);
         function getfpuregister(list: TAsmList; size: Tcgsize): Tregister; override;
         procedure handle_reg_imm12_reg(list: TAsmList; op: Tasmop; size: tcgsize; src: tregister; a: tcgint; dst: tregister; tmpreg: tregister; setflags, usedest: boolean);
         procedure init_register_allocators;override;
@@ -103,7 +104,7 @@ interface
         procedure g_save_registers(list: TAsmList);override;
         procedure g_concatcopy(list: TAsmList; const source, dest: treference; len: tcgint);override;
         procedure g_adjust_self_value(list: TAsmList; procdef: tprocdef; ioffset: tcgint);override;
-        procedure g_check_for_fpu_exception(list: TAsmList; force, clear: boolean);override;
+        procedure g_check_for_fpu_exception(list: TAsmList; force, clear, preserve_flags: boolean);override;
         procedure g_local_unwind(list: TAsmList; l: TAsmLabel);override;
         procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);override;
         procedure g_profilecode(list: TAsmList);override;
@@ -138,7 +139,19 @@ implementation
     procinfo,cpupi,psub;
 
 
-    procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister);
+    { can the symbol be accessed PC-relative (adrp + page offset) instead of
+      through the GOT? }
+    function is_direct_access_symbol(sym: tasmsymbol): boolean;
+      begin
+        { hidden (AB_PRIVATE_EXTERN) symbols cannot be preempted, so they
+          can be accessed directly as well, even in PIC code }
+        result:=((sym.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
+                 (sym.bind in [AB_LOCAL,AB_GLOBAL,AB_PRIVATE_EXTERN])) or
+                (target_info.system=system_aarch64_win64);
+      end;
+
+
+    procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister; allowpageoffset: boolean);
       var
         href: treference;
         so: tshifterop;
@@ -185,11 +198,7 @@ implementation
               preferred_newbasereg:=getaddressregister(list);
             { load the (GOT) page }
             reference_reset_symbol(href,ref.symbol,0,8,[]);
-            if ((ref.symbol.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
-                (ref.symbol.bind in [AB_LOCAL,AB_GLOBAL])) or
-               ((ref.symbol.typ=AT_DATA) and
-                (ref.symbol.bind=AB_LOCAL)) or
-               (target_info.system=system_aarch64_win64) then
+            if is_direct_access_symbol(ref.symbol) then
               href.refaddr:=addr_page
             else
               href.refaddr:=addr_gotpage;
@@ -197,17 +206,32 @@ implementation
             { load the GOT entry (= address of the variable) }
             reference_reset_base(href,preferred_newbasereg,0,ctempposinvalid,sizeof(pint),[]);
             href.symbol:=ref.symbol;
-            { code symbols defined in the current compilation unit do not
+            { symbols defined in the current compilation unit do not
               have to be accessed via the GOT }
-            if ((ref.symbol.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
-                (ref.symbol.bind in [AB_LOCAL,AB_GLOBAL])) or
-               ((ref.symbol.typ=AT_DATA) and
-                (ref.symbol.bind=AB_LOCAL)) or
-               (target_info.system=system_aarch64_win64) then
+            if is_direct_access_symbol(ref.symbol) then
               begin
-                href.base:=NR_NO;
-                href.refaddr:=addr_pageoffset;
-                list.concat(taicpu.op_reg_reg_ref(A_ADD,preferred_newbasereg,preferred_newbasereg,href));
+                { can we put the page offset into the reference? The linker
+                  requires that the page offset of a scaled load/store is a
+                  multiple of the access size, so the symbol must be
+                  sufficiently aligned }
+                if allowpageoffset and
+                   (op in [A_LDR,A_STR]) and
+                   (ref.addressmode=AM_OFFSET) and
+                   (ref.base=NR_NO) and
+                   (ref.index=NR_NO) and
+                   (ref.offset=0) and
+                   (ref.alignment>=(1 shl tcgsizep2size[size])) then
+                  begin
+                    ref.base:=preferred_newbasereg;
+                    ref.refaddr:=addr_pageoffset;
+                    exit;
+                  end
+                else
+                  begin
+                    href.base:=NR_NO;
+                    href.refaddr:=addr_pageoffset;
+                    list.concat(taicpu.op_reg_reg_ref(A_ADD,preferred_newbasereg,preferred_newbasereg,href));
+                  end;
               end
             else
               begin
@@ -403,7 +427,8 @@ implementation
                   { unsupported offset -> fold into base register (these
                     instructions support all addressmodes) }
                   if (ref.offset<-(1 shl (6+tcgsizep2size[size]))) or
-                     (ref.offset>(1 shl (6+tcgsizep2size[size]))-1) then
+                     (ref.offset>(1 shl (6+tcgsizep2size[size]))-1) or
+                     ((ref.offset mod (1 shl tcgsizep2size[size]))<>0) then
                     begin
                       case ref.addressmode of
                         AM_POSTINDEXED:
@@ -465,7 +490,7 @@ implementation
 
     function tcgaarch64.handle_load_store(list: TAsmList; op: tasmop; size: tcgsize; oppostfix: toppostfix; reg: tregister; ref: treference):treference;
       begin
-        make_simple_ref(list,op,size,oppostfix,ref,NR_NO);
+        make_simple_ref(list,op,size,oppostfix,ref,NR_NO,true);
         list.concat(setoppostfix(taicpu.op_reg_ref(op,reg,ref),oppostfix));
         result:=ref;
       end;
@@ -477,6 +502,19 @@ implementation
         so: tshifterop;
         hadtmpreg: boolean;
       begin
+        { for A_CMP with a negative constant, use A_CMN with -a when -a fits
+          imm12 (or imm12 lsl 12); any value in 1..$fff000 is strictly within
+          both 32- and 64-bit signed range, so A_CMN sets the exact same NZCV
+          flags as A_CMP with a }
+        if (op=A_CMP) and
+           (a<0) and
+           (a>=-(tcgint($fff) shl 12)) and
+           ((-a<=((1 shl 12)-1)) or
+            (((-a) and not(((tcgint(1) shl 12)-1) shl 12))=0)) then
+          begin
+            op:=A_CMN;
+            a:=-a;
+          end;
         { imm12 }
         if (a>=0) and
            (a<=((1 shl 12)-1)) then
@@ -851,7 +889,7 @@ implementation
               reg:=makeregsize(reg,OS_64);
             fromsize:=tosize;
           end;
-        if not(target_info.system=system_aarch64_darwin) and (ref.alignment<>0) and
+        if not(unaligned_access_supported) and (ref.alignment<>0) and
            (ref.alignment<tcgsize2size[tosize]) then
           begin
             a_load_reg_ref_unaligned(list,fromsize,tosize,reg,ref);
@@ -900,7 +938,7 @@ implementation
         }
         if fromsize in [OS_8,OS_16,OS_32] then
           reg:=makeregsize(reg,OS_32);
-        if not(target_info.system=system_aarch64_darwin) and (ref.alignment<>0) and
+        if not(unaligned_access_supported) and (ref.alignment<>0) and
            (ref.alignment<tcgsize2size[fromsize]) then
           begin
             a_load_ref_reg_unaligned(list,fromsize,tosize,ref,reg);
@@ -1007,7 +1045,12 @@ implementation
                       a_load_ref_reg(list,OS_8,OS_32,href,tmpreg2);
                       list.concat(taicpu.op_reg_reg_const_const(A_BFI,tmpreg,tmpreg2,i*8,8));
                     end;
-                  a_load_reg_reg(list,fromsize,tosize,tmpreg,register);
+                  { tmpreg contains the value zero extended, but an OS_S16 value must be
+                    sign extended to 32 bit and a_load_reg_reg(OS_S16,OS_S16) does not do so }
+                  if (fromsize=OS_S16) and (tosize=OS_S16) then
+                    a_load_reg_reg(list,OS_S16,OS_S32,tmpreg,register)
+                  else
+                    a_load_reg_reg(list,fromsize,tosize,tmpreg,register);
                 end;
             end;
           else
@@ -1113,7 +1156,7 @@ implementation
         href:=ref;
         { simplify as if we're going to perform a regular 64 bit load, using
           "r" as the new base register if possible/necessary }
-        make_simple_ref(list,op,OS_ADDR,PF_None,href,r);
+        make_simple_ref(list,op,OS_ADDR,PF_None,href,r,false);
         { load literal? }
         if assigned(href.symbol) then
           begin
@@ -1459,7 +1502,9 @@ implementation
       var
         shiftcountmask: longint;
         constreg: tregister;
+        requestedop: topcg;
       begin
+        requestedop:=op;
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
@@ -1502,8 +1547,13 @@ implementation
                  (size in [OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
+                  { the carry is tested for the operation that was asked for:
+                    when an addition of a negative constant is done as a
+                    subtraction of its negation (or the other way round), SUBS
+                    sets the carry exactly when the addition carries out, and
+                    ADDS clears it exactly when the subtraction borrows }
                   if size=OS_64 then
-                    if op=OP_ADD then
+                    if requestedop=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
                       ovloc.resflags:=F_CC
@@ -1650,17 +1700,8 @@ implementation
   {*************** compare instructions ****************}
 
     procedure tcgaarch64.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
-      var
-        op: tasmop;
       begin
-        if a>=0 then
-          op:=A_CMP
-        else
-          op:=A_CMN;
-        { avoid range/overflow error in case a=low(tcgint) }
-{$push}{$r-}{$q-}
-        handle_reg_imm12_reg(list,op,size,reg,abs(a),NR_XZR,NR_NO,false,false);
-{$pop}
+        handle_reg_imm12_reg(list,A_CMP,size,reg,a,NR_XZR,NR_NO,false,false);
         a_jmp_cond(list,cmp_op,l);
       end;
 
@@ -1734,7 +1775,10 @@ implementation
         hl : tasmlabel;
         hflags : tresflags;
       begin
-        if not(cs_check_overflow in current_settings.localswitches) then
+        if not(cs_check_overflow in current_settings.localswitches) or
+          { no overflow possible, e.g. because an operation with a constant
+            was optimized into a move or nothing (x+0, x*1, x*0) }
+          (ovloc.loc=LOC_VOID) then
           exit;
         current_asmdata.getjumplabel(hl);
         case ovloc.loc of
@@ -1949,6 +1993,9 @@ implementation
                   end
                 else
                   begin
+                    { FP holds the parent's frame for the whole routine: mark it
+                      allocated, so the optimizer does not remove its load }
+                    list.concat(tai_regalloc.alloc(NR_FP,nil));
                     { do this after the prologue is done for aarch64-win64 as
                       there is no SEH directive for setting FP to a register }
                     if target_info.system<>system_aarch64_win64 then
@@ -1984,9 +2031,17 @@ implementation
             if localsize<>0 then
               begin
                 localsize:=align(localsize,16);
-                current_procinfo.final_localsize:=localsize;
-                g_stackpointer_alloc(list,localsize);
-                inc(totalstackframesize,localsize);
+                { on Windows the allocation is described by one unwind code,
+                  and its largest form, alloc_l, holds less than 256 MB }
+                if (target_info.system=system_aarch64_win64) and
+                   (localsize>=(1 shl 24)*16) then
+                  CGMessage(cg_e_localsize_too_big)
+                else
+                  begin
+                    current_procinfo.final_localsize:=localsize;
+                    g_stackpointer_alloc(list,localsize);
+                    inc(totalstackframesize,localsize);
+                  end;
               end;
 
             { Store total stack frame size for use by exceptfilter temp access.
@@ -2224,6 +2279,8 @@ implementation
 
             if not(pi_no_framepointer_needed in current_procinfo.flags) then
               begin
+                if current_procinfo.procdef.proctypeoption=potype_exceptfilter then
+                  list.concat(tai_regalloc.dealloc(NR_FP,nil));
                 { restore framepointer and return address }
                 reference_reset_base(ref,NR_SP,16,ctempposinvalid,16,[]);
                 ref.addressmode:=AM_POSTINDEXED;
@@ -2372,14 +2429,16 @@ implementation
                   basereplaced:=true;
                 end;
               if simple_ref_type(scaledop,opsize,postfix,ref)<>sr_simple then
-                make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO);
+                make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO,false);
               exit;
             end;
 {$endif dummy}
           if not forcepostindexing then
             begin
               ref.addressmode:=AM_OFFSET;
-              make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO);
+              { the offset of ref is changed after each copy operation, so
+                the page offset cannot be integrated into the reference }
+              make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO,false);
               { this may still cause problems if the final offset is no longer
                 a simple ref; it's a bit complicated to pass all information
                 through at all places and check that here, so play safe: we
@@ -2505,8 +2564,12 @@ implementation
           exit;
         sourcebasereplaced:=false;
         destbasereplaced:=false;
-        { maximum common alignment }
-        totalalign:=max(1,newalignment(source.alignment,dest.alignment));
+        { maximum common alignment; if unaligned accesses are supported, the
+          alignment does not matter }
+        if unaligned_access_supported then
+          totalalign:=8
+        else
+          totalalign:=max(1,newalignment(source.alignment,dest.alignment));
         { use a simple load/store? }
         if (len in [1,2,4,8]) and
            ((totalalign>=(len div 2)) or
@@ -2690,9 +2753,9 @@ implementation
       end;
 
 
-    procedure tcgaarch64.g_check_for_fpu_exception(list: TAsmList;force,clear : boolean);
+    procedure tcgaarch64.g_check_for_fpu_exception(list: TAsmList;force,clear,preserve_flags : boolean);
       var
-        r, tmpreg: TRegister;
+        r, rnzcv, tmpreg: TRegister;
         ai: taicpu;
         l1,l2: TAsmLabel;
       begin
@@ -2702,6 +2765,14 @@ implementation
           begin
             r:=getintregister(list,OS_INT);
             tmpreg:=getintregister(list,OS_INT);
+            if preserve_flags then
+              begin
+                rnzcv:=getintregister(list,OS_INT);
+                list.concat(taicpu.op_reg_reg(A_MRS,rnzcv,NR_NZCV));
+              end
+            else
+              { avoid warning }
+              rnzcv:=NR_WZR;
             list.concat(taicpu.op_reg_reg(A_MRS,r,NR_FPSR));
             list.concat(taicpu.op_reg_reg_const(A_AND,tmpreg,r,$1f));
             current_asmdata.getjumplabel(l1);
@@ -2718,6 +2789,8 @@ implementation
             cg.a_call_name(list,'FPC_THROWFPUEXCEPTION',false);
             dealloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));
             a_label(list,l2);
+            if preserve_flags then
+              list.concat(taicpu.op_reg_reg(A_MSR,NR_NZCV,rnzcv));
             if clear then
               current_procinfo.FPUExceptionCheckNeeded:=false;
           end;

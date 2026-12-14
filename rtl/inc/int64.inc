@@ -207,12 +207,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit division if possible }
 	       if (hi(z) = 0) and (hi(n) = 0) then
 	         begin
 	           fpc_div_qword := Dword(z) div Dword(n);
              exit;
 	         end;
+{$endif CPU64}
          fpc_div_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
@@ -248,12 +250,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit mod if possible }
          if (hi(z) = 0) and (hi(n) = 0) then
            begin
              fpc_mod_qword := Dword(z) mod Dword(n);
              exit;
            end;
+{$endif CPU64}
          fpc_mod_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
@@ -429,7 +433,7 @@
 {$else EXCLUDE_COMPLEX_PROCS}
       var
          sign : boolean;
-         q1,q2,q3 : qword;
+         q1,q2,q3,cross : qword;
       begin
         if f1<0 then
           begin
@@ -448,16 +452,20 @@
           end
         else
           q2:=f2;
-        { the q1*q2 is coded as call to mulqword }
-        q3:=q1*q2;
+        { multiply the 32 bit halves: if both factors have bits set in their
+          upper halves, the product does not fit into 64 bits, else at most one
+          of the two cross products is not zero }
+        cross:=qword(dword(q1 shr 32))*dword(q2)+qword(dword(q1))*dword(q2 shr 32);
+        q3:=qword(dword(q1))*dword(q2)+(cross shl 32);
 
-        if (q1 <> 0) and (q2 <>0) and
-          ((q1>q3) or (q2>q3) or
-            { the bit 63 can be only set if we have $80000000 00000000 }
-            { and sign is true                                         }
-            (q3 shr 63<>0) and
-             ((q3<>qword(qword(1) shl 63)) or not(sign))
-            ) then
+        if ((q1 shr 32<>0) and (q2 shr 32<>0)) or
+          (cross shr 32<>0) or
+          { carry of the addition above }
+          (q3<(cross shl 32)) or
+          { the bit 63 can be only set if we have $80000000 00000000 }
+          { and sign is true                                         }
+          ((q3 shr 63<>0) and
+           ((q3<>qword(qword(1) shl 63)) or not(sign))) then
           HandleErrorAddrFrameInd(215,get_pc_addr,get_frame);
 
         if sign then
@@ -601,6 +609,11 @@ function fpc_mul_currency(x,y : currency) : currency; [public,alias: 'FPC_MUL_CU
       arithmetic with overflow checking disabled -- silently keep only
       the low 64 bits instead of raising an error }
     result_q:=(q[1] shl 32) or q[0];
+    { round to the nearest, a tie to even, as the x87 store does in the
+      default rounding mode where Currency is a float type, and as Delphi
+      does }
+    if (rem>5000) or ((rem=5000) and odd(result_q)) then
+      inc(result_q);
 
     if neg then
       Result_i:=-int64(result_q)
@@ -685,6 +698,15 @@ begin
   { for operands whose mathematical product legitimately fits back into
     a 64-bit Currency value, q[3] and q[2] are always 0 }
   result_q:=(q[1] shl 32) or q[0];
+  { round to the nearest, a tie to even, as the x87 store does in the
+    default rounding mode where Currency is a float type, and as Delphi
+    does; a carry out of the 64 bits is an overflow }
+  if (rem>5000) or ((rem=5000) and odd(result_q)) then
+    begin
+      inc(result_q);
+      if result_q=0 then
+        HandleErrorAddrFrameInd(215,get_pc_addr,get_frame);
+    end;
   if (q[2]<>0) or (q[3]<>0) or
     (
       { bit 63 can be only set if we have $80000000 00000000 }

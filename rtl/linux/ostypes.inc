@@ -31,10 +31,17 @@ CONST
     UTSNAME_DOMAIN_LENGTH    = UTSNAME_LENGTH;
     {$endif}
 
+   FD_CLOEXEC	   = 1;
    FD_MAXFDSET     = 1024;
    BITSINWORD      = 8*sizeof(cuLong);
    wordsinsigset   = SIG_MAXSIG DIV BITSINWORD;         // words in sigset_t
    wordsinfdset    = FD_MAXFDSET DIV BITSINWORD;        // words in fdset_t
+   // Size in bytes of the kernel sigset_t, for the sigsetsize argument of the rt_sig* and epoll_pwait syscalls
+   {$ifdef cpumips}
+   KERNEL_SIGSET_SIZE = 16;
+   {$else cpumips}
+   KERNEL_SIGSET_SIZE = 8;
+   {$endif cpumips}
    {$ifdef cpu32}
    ln2bitsinword   = 5;                                 { 32bit : ln(32)/ln(2)=5 }
    {$else cpu32}
@@ -305,6 +312,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
     O_DIRECT  =    $100000;
+    O_CLOEXEC =    $400000;
 {$else : not (cpusparc or cpusparc64)}
 {$ifdef cpumips}
     O_CREAT   =       $100;
@@ -331,6 +339,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
 {$endif not cpumips}
+    O_CLOEXEC =     $80000;
 {$endif not (cpusparc or cpusparc64)}
 
     AT_FDCWD = -100;
@@ -482,16 +491,31 @@ type
   tiovec=iovec;
   piovec=^tiovec;
 
+  { CPU_SETSIZE = 1024 bits = 128 bytes, like in glibc }
   cpu_set_t = record
 {$ifdef CPU64}
     __bits : array[0..15] of culong;
 {$else CPU64}
-    __bits : array[0..0] of culong;
+    __bits : array[0..31] of culong;
 {$endif CPU64}
   end;
 
   tcpu_set_t = cpu_set_t;
   pcpu_set_t = ^tcpu_set_t;
+
+  { setitimer/getitimer }
+  itimerval = record
+    it_interval : timeval;      { period, 0 for a one-shot timer }
+    it_value    : timeval;      { time until the next expiration, 0 disarms }
+  end;
+  TItimerVal = itimerval;
+  PItimerVal = ^itimerval;
+
+const
+  ITIMER_REAL    = 0;           { real time, SIGALRM }
+  ITIMER_VIRTUAL = 1;           { process user time, SIGVTALRM }
+  ITIMER_PROF    = 2;           { process user and system time, SIGPROF }
+{$define FPC_HAS_ITIMER}
 
 {$if defined(cpupowerpc)}
 const
@@ -529,6 +553,14 @@ const
   tkernel_timespecs = array[0..1] of kernel_timespec;
 
   TTimespecArr = tkernel_timespecs;
+
+  { struct __kernel_itimerspec, used by the timer_*time64 system calls }
+  kernel_itimerspec = record
+    it_interval : kernel_timespec;
+    it_value    : kernel_timespec;
+  end;
+  tkernel_itimerspec = kernel_itimerspec;
+  pkernel_itimerspec = ^kernel_itimerspec;
 {$else FPC_USE_LIBC}
   TTimespecArr = array[0..1] of ttimespec;
 {$endif FPC_USE_LIBC}

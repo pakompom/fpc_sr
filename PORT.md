@@ -1,8 +1,8 @@
 # Free Pascal for Space Rangers HD
 
 FPC 3.3.1 based on upstream revision
-[`c5f920a67ff3eb1b3d4ea0b7ef686ac44cd7c6b5`](https://github.com/fpc/FPCSource/commit/c5f920a67ff3eb1b3d4ea0b7ef686ac44cd7c6b5),
-synced on 2026-10-08. The original upstream and Space Rangers commit histories
+[`b451b21b26f568a77617293831331c060cf9d080`](https://github.com/fpc/FPCSource/commit/b451b21b26f568a77617293831331c060cf9d080),
+synced on 2026-12-14. The original upstream and Space Rangers commit histories
 are retained. The upstream development repository is
 [Free Pascal](https://gitlab.com/freepascal.org/fpc/source), with a
 [GitHub mirror](https://github.com/fpc/FPCSource).
@@ -229,9 +229,11 @@ from the unknown-code fix.
 repository at `vendor/fpc`. Its `tools/compiler.py` bootstraps the compiler and
 stores the generated compiler and target runtimes in the game’s `.local/fpc/`.
 
-The October 2026 sync advances this fork's PPU long version from 40 to 41 for
-upstream's new symbol serialization. Rebuild the compiler, RTL, packages and
-dependent Pascal code together; pre-sync and upstream PPUs are not compatible.
+The December 2026 sync advances this fork's PPU long version from 41 to 42.
+The format now includes upstream's generic attributes and interface field
+ownership information. Rebuild the compiler, RTL, packages and dependent
+Pascal code together. Pre-sync and upstream PPUs are incompatible.
+
 Upstream's new statement expressions and reordered operators are enabled by
 Delphi mode. Record composition and type inquiry remain explicit mode switches.
 The compatibility directives above remain independent. Ordinary `Math.Power`

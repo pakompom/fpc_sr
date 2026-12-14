@@ -1914,9 +1914,9 @@ implementation
         if target_info.system=system_i386_win32 then
           optstr:=optstr+' -Wa,-L';
 {$ifdef wasm32}
-        { Native Wasm EH uses LLVM's funclet lowering. Keep the encoding
-          selection consistent with FPC's public target switch. }
-        optstr:=optstr+' -mexception-handling -mbulk-memory -mllvm -wasm-enable-eh';
+        { Let Clang select the backend options for native EH. New LLVM
+          versions have removed the internal -wasm-enable-eh switch. }
+        optstr:=optstr+' -fwasm-exceptions -mbulk-memory';
         if ts_wasm_native_exnref_exceptions in current_settings.targetswitches then
           optstr:=optstr+' -mllvm -wasm-use-legacy-eh=false'
         else

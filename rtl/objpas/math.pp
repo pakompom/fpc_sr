@@ -1487,6 +1487,17 @@ function arctan2(y,x : float) : float;
 {$if defined(FPC_USE_PC24_MATH) and defined(UNIX)}
     result:=pc24_libm_atan2(y,x);
 {$else}
+{$ifdef FPC_USE_PC24_MATH}
+    { FPATAN distinguishes +/-0 on both axes. Equality alone loses the
+      quadrant for coincident points and the sign on the negative X axis. }
+    if y=0 then
+      begin
+        if (x<0) or ((x=0) and (copysign(1.0,x)<0)) then
+          exit(copysign(pi,y));
+        if x=0 then
+          exit(y);
+      end;
+{$endif}
     if x=0 then
       begin
         if y=0 then

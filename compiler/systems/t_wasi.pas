@@ -62,8 +62,9 @@ type
   { tlinkerwasi }
 
   tlinkerwasi=class(texternallinker)
+  private
+    function LinkModule(const filename: TCmdStr; islib: boolean): boolean;
   public
-    constructor Create;override;
     procedure SetDefaultInfo;override;
 
     procedure InitSysInitUnitName;override;
@@ -94,7 +95,7 @@ implementation
 uses
   SysUtils,
   verbose,
-  comprsrc,rescmn;
+  ngenutil,symcreat,comprsrc,rescmn;
 
 { timportlibwasi }
 
@@ -104,17 +105,11 @@ uses
 
 { tlinkerwasi }
 
-constructor tlinkerwasi.Create;
-begin
-  inherited Create;
-end;
-
 procedure tlinkerwasi.SetDefaultInfo;
 begin
   with Info do
     begin
-      ExeCmd[1] := 'wasm-ld -m wasm32 $SONAME $GCSECTIONS $MAP -z stack-size=$STACKSIZE $OPT -o $EXE';
-      DllCmd[1] := 'wasm-ld -m wasm32 $SONAME $GCSECTIONS $MAP -z stack-size=$STACKSIZE $OPT -o $EXE';
+      ExeCmd[1] := 'wasm-ld -m wasm32 --no-entry $GCSECTIONS $MAP -z stack-size=$STACKSIZE $OPT -o $EXE';
     end;
 end;
 
@@ -126,146 +121,64 @@ begin
     sysinitunit:='si_prc';
 end;
 
-function tlinkerwasi.MakeExecutable:boolean;
+function tlinkerwasi.LinkModule(const filename: TCmdStr; islib: boolean): boolean;
 const
   PageSize = 65536;
 var
-  GCSectionsStr  : ansistring;
-  binstr, cmdstr : Tcmdstr;
-  InitStr,
-  FiniStr,
-  SoNameStr      : string[80];
-  mapstr,ltostr  : TCmdStr;
-  success        : Boolean;
-
-  tmp : TCmdStrListItem;
-  tempFileName : ansistring;
-
-  initialmem,
-  maxmem : longint;
+  binstr, cmdstr, mapstr, gcsections: TCmdStr;
+  tmp: TCmdStrListItem;
 begin
   if not(cs_link_nolink in current_settings.globalswitches) then
-    Message1(exec_i_linking,current_module.exefilename);
-
-  { Create some replacements }
+    Message1(exec_i_linking,filename);
   mapstr:='';
-  if (cs_link_map in current_settings.globalswitches) then
-    mapstr:='-Map '+maybequoted(ChangeFileExt(current_module.exefilename,'.map'));
-  if (cs_link_smart in current_settings.globalswitches) and
-     create_smartlink_sections then
-   GCSectionsStr:='--gc-sections'
-  else
-    GCSectionsStr:='';
-
-  SoNameStr:='';
+  if cs_link_map in current_settings.globalswitches then
+    mapstr:='-Map '+maybequoted(ChangeFileExt(filename,'.map'));
+  gcsections:='';
+  if (cs_link_smart in current_settings.globalswitches) and create_smartlink_sections then
+    gcsections:='--gc-sections';
   SplitBinCmd(Info.ExeCmd[1],binstr,cmdstr);
-  Replace(cmdstr,'$EXE',maybequoted(current_module.exefilename));
-
-  tmp := TCmdStrListItem(ObjectFiles.First);
-  while Assigned(tmp) do begin
-    cmdstr := tmp.Str+ ' ' + cmdstr;
-    tmp := TCmdStrListItem(tmp.Next);
-  end;
-
-//  if HasExports then
-//    cmdstr := cmdstr + ' --export-dynamic'; //' --export-dynamic';
-
-  cmdstr := cmdstr + ' --no-entry';
-
-  initialmem:=align(heapsize,PageSize);
-  maxmem:=align(maxheapsize,PageSize);
-
-  if ts_wasm_threads in current_settings.targetswitches then
-    begin
-      cmdstr := cmdstr + ' --import-memory --shared-memory --global-base=1024';
-    end;
-
-  if initialmem>0 then
-    cmdstr := cmdstr + ' --initial-memory=' + tostr(initialmem);
-
-  if maxmem>0 then
-    cmdstr := cmdstr + ' --max-memory=' + tostr(maxmem);
-
-  if (cs_link_strip in current_settings.globalswitches) then
-   begin
-     { only remove non global symbols and debugging info for a library }
-     cmdstr := cmdstr + ' --strip-all';
-   end;
-
-  Replace(cmdstr,'$OPT',Info.ExtraOptions);
-  //Replace(cmdstr,'$RES',maybequoted(outputexedir+Info.ResName));
-  //Replace(cmdstr,'$INIT',InitStr);
-  //Replace(cmdstr,'$FINI',FiniStr);
+  Replace(cmdstr,'$EXE',maybequoted(filename));
   Replace(cmdstr,'$STACKSIZE',tostr(stacksize));
-  Replace(cmdstr,'$SONAME',SoNameStr);
   Replace(cmdstr,'$MAP',mapstr);
-  //Replace(cmdstr,'$LTO',ltostr);
-  Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
-  success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
+  Replace(cmdstr,'$GCSECTIONS',gcsections);
+  Replace(cmdstr,'$OPT',Info.ExtraOptions);
 
-  MakeExecutable:=success;
+  tmp:=TCmdStrListItem(ObjectFiles.First);
+  while assigned(tmp) do
+    begin
+      cmdstr:=maybequoted(tmp.Str)+' '+cmdstr;
+      tmp:=TCmdStrListItem(tmp.Next);
+    end;
+  if not islib then
+    begin
+      if ts_wasm_threads in current_settings.targetswitches then
+        cmdstr:=cmdstr+' --import-memory --shared-memory --global-base=1024';
+      if heapsize>0 then
+        cmdstr:=cmdstr+' --initial-memory='+tostr(align(heapsize,PageSize));
+      if maxheapsize>0 then
+        cmdstr:=cmdstr+' --max-memory='+tostr(align(maxheapsize,PageSize));
+    end;
+{$ifdef llvm}
+  { Bitcode must use the same EH encoding as separately assembled objects. }
+  if cs_lto in current_settings.moduleswitches then
+    if ts_wasm_native_exnref_exceptions in current_settings.targetswitches then
+      cmdstr:=cmdstr+' -mllvm -wasm-use-legacy-eh=false'
+    else
+      cmdstr:=cmdstr+' -mllvm -wasm-use-legacy-eh=true';
+{$endif llvm}
+  if cs_link_strip in current_settings.globalswitches then
+    cmdstr:=cmdstr+' --strip-all';
+  result:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
+end;
+
+function tlinkerwasi.MakeExecutable: boolean;
+begin
+  result:=LinkModule(current_module.exefilename,false);
 end;
 
 function tlinkerwasi.MakeSharedLibrary: boolean;
-var
-  GCSectionsStr  : ansistring;
-  binstr, cmdstr : Tcmdstr;
-  InitStr,
-  FiniStr,
-  SoNameStr      : string[80];
-  mapstr,ltostr  : TCmdStr;
-  success        : Boolean;
-
-  tmp : TCmdStrListItem;
-  tempFileName : ansistring;
 begin
-  Result:=false;
-  if not(cs_link_nolink in current_settings.globalswitches) then
-    Message1(exec_i_linking,current_module.sharedlibfilename);
-
-  { Create some replacements }
-  mapstr:='';
-  if (cs_link_map in current_settings.globalswitches) then
-    mapstr:='-Map '+maybequoted(ChangeFileExt(current_module.sharedlibfilename,'.map'));
-  if (cs_link_smart in current_settings.globalswitches) and
-     create_smartlink_sections then
-   GCSectionsStr:='--gc-sections'
-  else
-    GCSectionsStr:='';
-
-  SoNameStr:='';
-  SplitBinCmd(Info.DllCmd[1],binstr,cmdstr);
-  Replace(cmdstr,'$EXE',maybequoted(current_module.sharedlibfilename));
-
-  tmp := TCmdStrListItem(ObjectFiles.First);
-  while Assigned(tmp) do begin
-    cmdstr := tmp.Str+ ' ' + cmdstr;
-    tmp := TCmdStrListItem(tmp.Next);
-  end;
-
-//  if HasExports then
-//    cmdstr := cmdstr + ' --export-dynamic'; //' --export-dynamic';
-
-  cmdstr := cmdstr + ' --no-entry';
-
-  if (cs_link_strip in current_settings.globalswitches) then
-   begin
-     { only remove non global symbols and debugging info for a library }
-     cmdstr := cmdstr + ' --strip-all';
-   end;
-
-  Replace(cmdstr,'$OPT',Info.ExtraOptions);
-  //Replace(cmdstr,'$RES',maybequoted(outputexedir+Info.ResName));
-  //Replace(cmdstr,'$INIT',InitStr);
-  //Replace(cmdstr,'$FINI',FiniStr);
-  Replace(cmdstr,'$STACKSIZE',tostr(stacksize));
-  Replace(cmdstr,'$SONAME',SoNameStr);
-  Replace(cmdstr,'$MAP',mapstr);
-  //Replace(cmdstr,'$LTO',ltostr);
-  Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
-  success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
-
-  MakeSharedLibrary:=success;
+  result:=LinkModule(current_module.sharedlibfilename,true);
 end;
 
 { texportlibwasi }
@@ -287,7 +200,20 @@ begin
     pd.add_promising_export(hp.name^,true)
   else
     begin
-      nm := pd.mangledname;
+{$ifdef llvm}
+      { The export attribute must be on a definition in this module. }
+      if not pd.owner.iscurrentunit or (po_external in pd.procoptions) then
+        begin
+          nm:='$fpc_exported$'+hp.name^;
+          pd:=tcpuprocdef(create_procdef_alias(pd,nm,nm,current_module.localsymtable,nil,tsk_callthrough,pd));
+        end;
+{$endif llvm}
+      nm:=pd.mangledname;
+{$ifdef llvm}
+      { wasm-export-name only takes effect during object emission. Keep
+        the definition alive through whole-program optimization first. }
+      cnodeutils.RegisterUsedAsmSym(current_asmdata.RefAsmSymbol(nm,AT_FUNCTION),pd,false);
+{$endif llvm}
       current_asmdata.asmlists[al_exports].Concat(tai_export_name.create(hp.name^, nm, ie_Func));
     end;
 end;

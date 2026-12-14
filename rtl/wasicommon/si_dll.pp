@@ -53,6 +53,13 @@ procedure SetInitialHeapBlockStart(p: Pointer); external name 'FPC_WASM_SETINITI
 var
   InitialHeapBase: byte; external name '__heap_base';
 
+procedure LibExit; external name 'FPC_LIB_EXIT';
+
+procedure _finalize; [public, alias: '_finalize'];
+begin
+  LibExit;
+end;
+
 procedure _initialize; [public, alias: '_initialize'];
 begin
   SetInitialHeapBlockStart(@InitialHeapBase);
@@ -79,7 +86,8 @@ exports
   _initialize,
   _initialize name '_initialize_promising' promising;
 {$else CPULLVM}
-  _initialize name '_initialize';
+  _initialize name '_initialize',
+  _finalize name '_finalize';
 {$endif CPULLVM}
 
 end.

@@ -65,17 +65,23 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
 - LLVM WebAssembly support for `wasm32-wasip1` and `wasm32-wasip1threads`:
   C-compatible calls, native Wasm exceptions, memory intrinsics, atomic
   operations and native thread-local storage. Use Clang and `wasm-ld` with
-  native Wasm exception support; the standard compiler cycle accepts
-  `LLVM=1 CPU_TARGET=wasm32`.
-  LLVM WASI Preview 2 is not supported.
+  native Wasm exception support. The standard compiler cycle accepts
+  `LLVM=1 CPU_TARGET=wasm32`. Use `wasip1` for standalone LLVM programs
+  and libraries. The host calls a library's `_initialize` before its first
+  use and `_finalize` after its last use. Older LLD releases such as 23
+  require `-k-mllvm -k-wasm-enable-eh` for direct LTO links. Omit this
+  option with newer linkers that have removed it.
+  LLVM WASI Preview 2 and standalone LLVM worker startup are unsupported.
 
 - The WASI RTL supports standalone programs and embedding in a host runtime.
   `FPC_WASM_EMBEDDED_RUNTIME` exposes `fpc_wasm_start` without a standalone
   entry point; `FPC_WASM_HOST_ALLOCATOR` uses the host's allocation primitives,
   and `FPC_WASM_SEPARATE_WASI_IMPORTS` separates Pascal's WASI imports from the
-  host's own imports. With `FPC_WASM_EMSCRIPTEN`, the host initializes pthread
-  TLS and a thread-manager unit supplies FPC's thread operations. Standalone
-  builds include the Wasm unwind helper through the RTL make rules.
+  host's own imports. For LLVM `wasip1threads`, pass `-dFPC_WASM_EMSCRIPTEN`
+  when building both the RTL and the application so their LLVM target and
+  layout match Emscripten. The host initializes pthread TLS and a
+  thread-manager unit supplies FPC's thread operations. Standalone builds
+  include the Wasm unwind helper through the RTL make rules.
 
 - LLVM Wasm fixes retain initialization/finalization functions and exact
   virtual-method signatures, lower bitpacked indexing correctly, and support

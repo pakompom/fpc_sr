@@ -1,5 +1,9 @@
 unit LTOArchOps;
 {$mode objfpc}
+{$ifdef CHECK_CPU_FLAGS}
+  {$ifndef CPUAARCH64_HAS_LSE}{$fatal LSE should be enabled}{$endif}
+  {$ifdef CPUAARCH64_HAS_AES}{$fatal AES should be disabled}{$endif}
+{$endif}
 interface
 function FetchAdd(P: PLongInt): LongInt;
 implementation

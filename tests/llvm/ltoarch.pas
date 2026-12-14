@@ -1,5 +1,8 @@
 program LTOArch;
 {$mode objfpc}
+{$ifdef CHECK_CPU_FLAGS}
+  {$ifdef CPUAARCH64_HAS_LSE}{$fatal LSE should be disabled}{$endif}
+{$endif}
 uses LTOArchOps;
 var Value: LongInt;
 begin

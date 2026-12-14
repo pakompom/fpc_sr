@@ -2517,9 +2517,7 @@ var
   {$endif}
   {$ifdef cpucapabilities}
   cf   : tcpuflags;
-  {$ifdef aarch64}
   architecture : tcputype;
-  {$endif aarch64}
   cpuflagsstr,
   extrasettings : string;
   {$endif cpucapabilities}
@@ -2739,11 +2737,8 @@ begin
          begin
            s:=upper(copy(more,j+1));
 {$ifdef cpucapabilities}
-           { find first occurrence of + or - }
-
-  {$ifdef aarch64}
-           { Declared architecture names contain hyphens (ARMV8.1-A).
-             Match the complete name before parsing capability toggles. }
+           { Match the longest declared name before reading capability signs.
+             Architecture names such as ARMV8.1-A and X86-64-V2 contain '-'. }
            l:=0;
            for architecture in tcputype do
              if (length(cputypestr[architecture])>l) and
@@ -2751,62 +2746,21 @@ begin
                 ((length(s)=length(cputypestr[architecture])) or
                  (s[length(cputypestr[architecture])+1] in ['+','-'])) then
                l:=length(cputypestr[architecture]);
-           if l>0 then
-             begin
-               deletepos:=l+1;
-               if deletepos>length(s) then
-                 deletepos:=0;
-             end
-           else
-             deletepos:=PosCharset(['+','-'],s);
-  {$else aarch64}
-  {$ifdef x86_64}
-           { Workaround - don't remove the "-" signs from ICELAKE-CLIENT,
-             ICELAKE-SERVER, SKYLAKE-X, X86-64 and X86-64-V1 etc. }
-           if (Copy(s,1,8)='ICELAKE-') and
-             (
-               (Copy(s,9,6)='CLIENT') or
-               (Copy(s,9,6)='SERVER')
-             ) then
-             begin
-               extrasettings:=Copy(s,15,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else if (Copy(s,1,9)='SKYLAKE-X') or
-             ((Copy(s,1,8)='X86-64-V') and (s[9] in ['1','2','3','4'])) then
-             begin
-               extrasettings:=Copy(s,10,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else if (Copy(s,1,6)='X86-64') then
-             begin
-               extrasettings:=Copy(s,7,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else
-  {$endif x86_64}
-             deletepos:=PosCharset(['+','-'],s);
-  {$endif aarch64}
-
-           if deletepos<>0 then
-             begin
-               extrasettings:=Copy(s,deletepos,Length(s));
-               Delete(s,deletepos,Length(s));
-              end
-           else
-             extrasettings:='';
+           if l=0 then
+             IllegalPara(opt);
+           extrasettings:=Copy(s,l+1,Length(s));
+           SetLength(s,l);
 {$endif cpucapabilities}
            if not(Setcputype(s,init_settings)) then
              IllegalPara(opt);
 {$ifdef cpucapabilities}
            while extrasettings<>'' do
              begin
+               includecapability:=extrasettings[1]='+';
                Delete(extrasettings,1,1);
-               includecapability:=true;
                deletepos:=PosCharset(['+','-'],extrasettings);
                if deletepos<>0 then
                  begin
-                   includecapability:=extrasettings[deletepos]='+';
                    s:=Copy(extrasettings,1,deletepos-1);
                    Delete(extrasettings,1,deletepos-1);
                  end
@@ -2815,6 +2769,8 @@ begin
                    s:=extrasettings;
                    extrasettings:='';
                  end;
+               if s='' then
+                 IllegalPara(opt);
                for cf in tcpuflags do
                  begin
                    Str(cf,cpuflagsstr);
@@ -2826,6 +2782,9 @@ begin
                      Internalerror(2021110601);
                    if s=cpuflagsstr then
                      begin
+{$if defined(aarch64) and defined(llvm)}
+                       Include(cpu_capability_overrides[init_settings.cputype],cf);
+{$endif}
                        if includecapability then
                          Include(cpu_capabilities[init_settings.cputype],cf)
                        else

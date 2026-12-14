@@ -172,6 +172,11 @@ type
      );
 
 var
+{$ifdef llvm}
+   { Preserve explicit -Cp switches, including exclusions of features
+     which clang may otherwise enable for its default CPU. }
+   cpu_capability_overrides : array[tcputype] of set of tcpuflags;
+{$endif}
    cpu_capabilities : array[tcputype] of set of tcpuflags =
      ( { cpu_none      } [],
        { cpu_armv8     } [],

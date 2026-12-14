@@ -32,27 +32,29 @@ def main():
         if result.returncode:
             raise RuntimeError(result.stdout)
 
-    for lto in (False, True):
-        directory = work / ('lto' if lto else 'native')
+    def check(directory, options, unit_cpu, caller_cpu, unit_features, caller_features):
         directory.mkdir(exist_ok=True)
-        options = ['-Clflto'] if lto else []
-        # Darwin's default ARMv8.4-A includes LSE. The caller deliberately
-        # uses ARMv8 so its declaration cannot supply the callee's features.
-        compile_step(directory, 'unit', options + [str(source / 'ltoarchops.pas')])
-        compile_step(directory, 'program', options + ['-CpARMV8',
+        compile_step(directory, 'unit', options + unit_cpu + [str(source / 'ltoarchops.pas')])
+        compile_step(directory, 'program', options + [caller_cpu,
                      '-Fu' + str(directory), str(source / 'ltoarch.pas')])
         unit_ir = (directory / 'ltoarchops.ll').read_text()
         program_ir = (directory / 'ltoarch.ll').read_text()
         definitions = [line for line in unit_ir.splitlines() if line.startswith('define ')]
-        assert definitions and all('"target-features"="+v8.4a"' in line for line in definitions)
+        assert definitions and all(f'"target-features"="{unit_features}"' in line for line in definitions)
         definitions = [line for line in program_ir.splitlines() if line.startswith('define ')]
-        assert definitions and all('"target-features"="+v8a"' in line for line in definitions)
+        assert definitions and all(f'"target-features"="{caller_features}"' in line for line in definitions)
         for ir in (unit_ir, program_ir):
             assert not any('"target-features"' in line for line in ir.splitlines()
                            if line.startswith('declare '))
         output = subprocess.check_output([str(directory / 'ltoarch')], text=True)
         assert output == 'OK\n', repr(output)
         print(directory.name + ': passed')
+
+    for mode, options in [('native', []), ('lto', ['-Clflto'])]:
+        # The caller cannot supply LSE to the assembler routine in the unit.
+        check(work / mode, options, [], '-CpARMV8', '+v8.4a', '+v8a')
+        check(work / (mode + '-signed'), options + ['-dCHECK_CPU_FLAGS'],
+              ['-CpARMV8+LSE-AES'], '-CpARMV8.1-A-LSE', '+v8a,+lse,-aes', '+v8.1a,-lse')
 
 
 if __name__ == '__main__':

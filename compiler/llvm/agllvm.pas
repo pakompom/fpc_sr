@@ -64,6 +64,9 @@ interface
       protected
         ffuncinlasmdecorator: TLLVMFunctionInlineAssemblyDecorator;
         fdecllevel: longint;
+{$ifdef aarch64}
+        ftargetfeatures: string;
+{$endif}
 
         procedure WriteExtraHeader;virtual;
         procedure WriteExtraFooter;virtual;
@@ -1097,12 +1100,6 @@ implementation
 
 
       procedure WriteFunctionFlags(pd: tprocdef; is_definition: boolean);
-{$ifdef aarch64}
-        const
-          archfeatures: array[tcputype] of string[8] =
-            ('', '+v8a', '+v8a', '+v8.1a', '+v8.2a', '+v8.3a', '+v8.4a',
-             '+v8.5a', '+v8.6a', '+v8.7a', '+v8.8a', '+v8.9a');
-{$endif aarch64}
 {$ifdef wasm32}
         var
           exported: tai;
@@ -1147,8 +1144,8 @@ implementation
             preserve the architecture in bitcode assembled from LLVM IR.
             LTO needs it on each definition, including assembler routines.
             A declaration may refer to a unit built for another architecture. }
-          if is_definition and (archfeatures[current_settings.cputype]<>'') then
-            writer.AsmWrite(' "target-features"="'+archfeatures[current_settings.cputype]+'"');
+          if is_definition and (ftargetfeatures<>'') then
+            writer.AsmWrite(' "target-features"="'+ftargetfeatures+'"');
 {$endif aarch64}
 {$ifdef arm}
           { Clang's -mfpu option is not retained when assembling LTO bitcode.
@@ -1793,9 +1790,28 @@ implementation
 
 
     constructor TLLVMAssember.CreateWithWriter(info: pasminfo; wr: TExternalAssemblerOutputFile; freewriter, smart: boolean);
+{$ifdef aarch64}
+      const
+        archfeatures: array[tcputype] of string[8] =
+          ('', '+v8a', '+v8a', '+v8.1a', '+v8.2a', '+v8.3a', '+v8.4a',
+           '+v8.5a', '+v8.6a', '+v8.7a', '+v8.8a', '+v8.9a');
+        feature: array[tcpuflags] of string[8] =
+          ('lse', 'dotprod', 'crypto', 'aes', 'sha2', 'sha3', 'sm4',
+           'spe', 'mte', 'tme', 'pauth', 'cssc');
+      var
+        flag: tcpuflags;
+{$endif}
       begin
         inherited;
         InstrWriter:=TLLVMInstrWriter.create(self);
+{$ifdef aarch64}
+        ftargetfeatures:=archfeatures[current_settings.cputype];
+        for flag in cpu_capability_overrides[current_settings.cputype] do
+          if flag in cpu_capabilities[current_settings.cputype] then
+            ftargetfeatures:=ftargetfeatures+',+'+feature[flag]
+          else
+            ftargetfeatures:=ftargetfeatures+',-'+feature[flag];
+{$endif}
       end;
 
 

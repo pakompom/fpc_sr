@@ -30,7 +30,7 @@ interface
       aasmbase,aasmtai,aasmdata,aasmdef,aasmsym,aasmcnst,
       cpubase,cgbase,cgutils,
       symbase,symtype,symdef,symsym,
-      llvmbase;
+      llvmbase,aasmllvmmetadata;
 
     type
       pllvmcallpara = ^tllvmcallpara;
@@ -47,10 +47,10 @@ interface
         callpdopernr = 3;
        var
         llvmopcode: tllvmop;
-        metadata: tai;
+        { Borrowed DILocation owned by the module's debug list. }
+        dbg: tai_llvmspecialisedmetadatanode;
 
         constructor create_llvm(op: tllvmop);
-        destructor Destroy; override;
         procedure buildderefimpl; override;
         procedure derefimpl; override;
 
@@ -167,8 +167,6 @@ interface
         procedure loadcallingconvention(opidx: longint; calloption: tproccalloption);
 
         function getcallpara(callparaindex: longint): pllvmcallpara;
-
-        procedure addinsmetadata(insmeta: tai);
 
         procedure landingpad_add_clause(op: tllvmop; def: tdef; kind: TAsmSymbol);
 
@@ -525,20 +523,6 @@ implementation
       end;
 
 
-    destructor taillvm.Destroy;
-      var
-        hp: tai;
-      begin
-        while assigned(metadata) do
-          begin
-            hp:=tai(metadata.next);
-            metadata.free;
-            metadata:=hp;
-          end;
-        inherited;
-      end;
-
-
     procedure taillvm.loadoper(opidx: longint; o: toper);
       var
         i: longint;
@@ -746,13 +730,6 @@ implementation
           end;
         internalerror(2022052612);
       end;
-
-    procedure taillvm.addinsmetadata(insmeta: tai);
-      begin
-        insmeta.next:=metadata;
-        metadata:=insmeta;
-      end;
-
 
     procedure taillvm.landingpad_add_clause(op: tllvmop; def: tdef; kind: TAsmSymbol);
       var

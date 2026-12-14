@@ -838,7 +838,11 @@ implementation
         end;
       if op=la_alloca then
         owner.writer.AsmWrite(getreferencealignstring(taillvm(hp).oper[0]^.ref^));
-      WriterInstructionMetadata(', ',taillvm(hp).metadata);
+      if assigned(taillvm(hp).dbg) then
+        begin
+          owner.writer.AsmWrite(', !dbg !');
+          owner.writer.AsmWrite(taillvm(hp).dbg.name);
+        end;
       if nested then
         owner.writer.AsmWrite(')')
       else if owner.fdecllevel=0 then

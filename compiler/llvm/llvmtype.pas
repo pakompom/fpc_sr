@@ -53,6 +53,7 @@ interface
           this case. That can only be done after all code for a module has been
           generated, as these alias declarations can appear anywhere }
         asmsymtypes: THashSet;
+        aliases: TFPList;
 
         function check_insert_bitcast(toplevellist: tasmlist; sym: tasmsymbol; const opdef: tdef): taillvm;
         procedure record_asmsym_def(sym: TAsmSymbol; def: tdef; redefine: boolean);
@@ -92,7 +93,7 @@ interface
         procedure insert_tai_typeconversions(toplevellist: tasmlist; p: tai);
         procedure insert_asmlist_typeconversions(toplevellist, list: tasmlist);
         procedure maybe_insert_extern_sym_decl(toplevellist: tasmlist; asmsym: tasmsymbol; def: tdef);
-        procedure update_asmlist_alias_types(list: tasmlist);
+        procedure update_alias_types;
 
       public
         constructor Create;override;
@@ -231,12 +232,14 @@ implementation
     constructor TLLVMTypeInfo.Create;
       begin
         inherited Create;
+        aliases:=TFPList.Create;
         asmsymtypes:=THashSet.Create(current_asmdata.AsmSymbolDict.Count,true,false);
       end;
 
 
     destructor TLLVMTypeInfo.Destroy;
       begin
+        aliases.free;
         asmsymtypes.free;
         inherited destroy;
       end;
@@ -301,6 +304,7 @@ implementation
         case p.typ of
           ait_llvmalias:
             begin
+              aliases.add(p);
               record_asmsym_def(taillvmalias(p).newsym,taillvmalias(p).def,true);
             end;
           ait_llvmdecl:
@@ -538,37 +542,22 @@ implementation
       end;
 
 
-    procedure TLLVMTypeInfo.update_asmlist_alias_types(list: tasmlist);
+    procedure TLLVMTypeInfo.update_alias_types;
       var
-        hp: tai;
+        i: longint;
+        a: taillvmalias;
         def: tdef;
       begin
-        if not assigned(list) then
-          exit;
-        hp:=tai(list.first);
-        while assigned(hp) do
+        for i:=0 to aliases.count-1 do
           begin
-            case hp.typ of
-              ait_llvmalias:
-                begin
-                  { replace the def of the alias declaration with the def of
-                    the aliased symbol -> we'll insert the appropriate type
-                    conversions for all uses of this symbol in the code (since
-                    every use also specifies the used type) }
-                  record_asmsym_def(taillvmalias(hp).oldsym,taillvmalias(hp).def,false);
-                  def:=get_asmsym_def(taillvmalias(hp).oldsym);
-                  if taillvmalias(hp).def<>def then
-                    begin
-                      taillvmalias(hp).def:=def;
-                      record_asmsym_def(taillvmalias(hp).newsym,def,true);
-                    end;
-                end;
-              ait_llvmdecl:
-                update_asmlist_alias_types(taillvmdecl(hp).initdata);
-              else
-                ;
-            end;
-            hp:=tai(hp.next);
+            a:=taillvmalias(aliases[i]);
+            record_asmsym_def(a.oldsym,a.def,false);
+            def:=get_asmsym_def(a.oldsym);
+            if a.def<>def then
+              begin
+                a.def:=def;
+                record_asmsym_def(a.newsym,def,true);
+              end;
           end;
       end;
 
@@ -750,11 +739,9 @@ implementation
           if hal<>al_start then
             collect_asmlist_info(current_asmdata.asmlists[al_start],current_asmdata.asmlists[hal]);
 
-        { update the defs of all alias declarations so they match those of the
-          declarations of the symbols they alias }
-        for hal:=low(TasmlistType) to high(TasmlistType) do
-          if hal<>al_start then
-            update_asmlist_alias_types(current_asmdata.asmlists[hal]);
+        { Resolve aliases in encounter order once all declarations are known,
+          without walking every instruction again. }
+        update_alias_types;
 
         { and insert the necessary type conversions }
         for hal:=low(TasmlistType) to high(TasmlistType) do

@@ -2938,7 +2938,7 @@ implementation
                   end;
 
                 if assigned(positionmeta) then
-                  taillvm(hp).addinsmetadata(tai_llvmmetadatareferenceoperand.createreferenceto('dbg',positionmeta));
+                  taillvm(hp).dbg:=positionmeta;
 
                 if (cs_debuginfo in current_settings.moduleswitches) and
                    (taillvm(hp).llvmopcode = la_call) then

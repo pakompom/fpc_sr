@@ -13,6 +13,42 @@
 
  **********************************************************************}
 
+{ Win32 heap blocks can be only 8-byte aligned. Align both the reserve
+  and individual entries for LLVM-MinGW, keeping the allocator's pointer
+  immediately before the aligned storage. }
+function AllocExceptStorage(aSize: PtrUInt; aTry: Boolean): Pointer; inline;
+{$if defined(WIN32) and defined(CPULLVM)}
+var
+  lBase: Pointer;
+{$endif}
+begin
+{$if defined(WIN32) and defined(CPULLVM)}
+  Inc(aSize,SizeOf(Pointer)+15);
+{$endif}
+{$ifdef FPC_USE_EXCEPT_RESERVE}
+  if aTry then
+    Result:=TryGetMem(aSize)
+  else
+{$endif}
+    Result:=AllocMem(aSize);
+{$if defined(WIN32) and defined(CPULLVM)}
+  if Result<>nil then
+    begin
+      lBase:=Result;
+      Result:=Align(PByte(lBase)+SizeOf(Pointer),16);
+      (PPointer(Result)-1)^:=lBase;
+    end;
+{$endif}
+end;
+
+procedure FreeExceptStorage(aEntry: Pointer); inline;
+begin
+{$if defined(WIN32) and defined(CPULLVM)}
+  aEntry:=(PPointer(aEntry)-1)^;
+{$endif}
+  FreeMem(aEntry);
+end;
+
 {$ifdef FPC_USE_EXCEPT_RESERVE}
 type
   PExceptReserveSlot = ^TExceptReserveSlot;
@@ -50,13 +86,15 @@ begin
         end;
       exit;
     end;
-  if aCount<=0 then
+  { Leave space for the header and any alignment padding. }
+  if (aCount<=0) or
+     (PtrUInt(aCount)>(High(PtrUInt)-SizeOf(TExceptReserve)) div SizeOf(TExceptReserveSlot)) then
     begin
       ExceptReserveClaimed:=0;
       exit;
     end;
   lSize:=SizeOf(TExceptReserve)+PtrUInt(aCount-1)*SizeOf(TExceptReserveSlot);
-  lRes:=TryGetMem(lSize);
+  lRes:=AllocExceptStorage(lSize,True);
   if lRes=nil then
     begin
       ExceptReserveClaimed:=0;
@@ -115,12 +153,12 @@ function AllocExceptEntry(aAddr: CodePointer; aFrame: Pointer): PExceptObject;
 begin
   if ExceptReserve=nil then
     begin
-      Result:=AllocMem(SizeOf(TExceptObject));
+      Result:=AllocExceptStorage(SizeOf(TExceptObject),False);
       exit;
     end;
   Result:=TakeReservedExceptEntry;
   if Result=nil then
-    Result:=TryGetMem(SizeOf(TExceptObject));
+    Result:=AllocExceptStorage(SizeOf(TExceptObject),True);
   if Result=nil then
     ExceptStorageExhausted(aAddr,aFrame);
   FillChar(Result^,SizeOf(TExceptObject),0);
@@ -146,7 +184,7 @@ begin
           exit;
         end;
     end;
-  FreeMem(aEntry);
+  FreeExceptStorage(aEntry);
 end;
 
 
@@ -174,7 +212,7 @@ end;
 function AllocExceptEntry(aAddr: CodePointer; aFrame: Pointer): PExceptObject; inline;
 
 begin
-  Result:=AllocMem(SizeOf(TExceptObject));
+  Result:=AllocExceptStorage(SizeOf(TExceptObject),False);
 end;
 
 
@@ -182,7 +220,7 @@ end;
 procedure ReleaseExceptEntry(aEntry: PExceptObject); inline;
 
 begin
-  FreeMem(aEntry);
+  FreeExceptStorage(aEntry);
 end;
 
 

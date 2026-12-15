@@ -1840,7 +1840,14 @@ implementation
       *)
       currentstructdef:=tdef(field.owner.defowner);
       if implicitpointer then
-        g_ptrtypecast_ref(list,recdef,currentstructdef,recref)
+        begin
+          { A class can have a preferred alignment greater than the heap's
+            two-pointer guarantee. LLVM treats align as a promise, including
+            when merging adjacent field stores into vector stores. }
+          if recref.alignment>2*sizeof(pint) then
+            recref.alignment:=2*sizeof(pint);
+          g_ptrtypecast_ref(list,recdef,currentstructdef,recref)
+        end
       else
         g_ptrtypecast_ref(list,cpointerdef.getreusable(recdef),cpointerdef.getreusable(currentstructdef),recref);
       { get the corresponding field in the llvm shadow symtable }

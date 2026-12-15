@@ -537,12 +537,17 @@
 {$else}
          private_1: ptruint;
          private_2: ptruint;
+{$if not (defined(WIN32) and defined(CPULLVM))}
+         { LLVM-MinGW uses six private words for SEH, two for i386 DWARF. }
          private_3: ptruint;
          private_4: ptruint;
          private_5: ptruint;
          private_6: ptruint;
 {$endif}
-       end;
+{$endif}
+       { Match _Unwind_Exception in LLVM-MinGW's unwind.h. The SEH
+         unwinder clears the private words with aligned vector stores. }
+       end {$if defined(MSWINDOWS) and defined(CPULLVM)}align 16{$endif};
 {$endif FPC_USE_PSABIEH}
 
        TExceptProc = Procedure (Obj : TObject; Addr : CodePointer; FrameCount:Longint; Frame: PCodePointer);

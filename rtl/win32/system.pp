@@ -346,7 +346,11 @@ threadvar
 {$endif}
   exceptEip       : array[0..MaxExceptionLevel-1] of Longint;
   exceptError     : array[0..MaxExceptionLevel-1] of Byte;
+{$ifdef CPULLVM}
+  exceptNative    : array[0..MaxExceptionLevel-1] of TLLVMNativeError;
+{$else}
   resetFPU        : array[0..MaxExceptionLevel-1] of Boolean;
+{$endif}
 
 {$ifdef SYSTEMEXCEPTIONDEBUG}
 procedure DebugHandleErrorAddrFrame(error : longint; addr, frame : pointer);
@@ -366,15 +370,15 @@ procedure JumpToHandleErrorFrame;
   var
     faultaddr: pointer;
     error: Longint;
-    reset: boolean;
+    native: TLLVMNativeError;
   begin
+    { Copy the record before returning the slot. A nested fault during
+      exception translation may immediately reuse it. }
+    faultaddr:=pointer(exceptEip[exceptLevel-1]);
+    error:=exceptError[exceptLevel-1];
+    native:=exceptNative[exceptLevel-1];
     dec(exceptLevel);
-    faultaddr:=pointer(exceptEip[exceptLevel]);
-    error:=exceptError[exceptLevel];
-    reset:=resetFPU[exceptLevel];
-    if reset then
-      SysResetFPU;
-    HandleErrorAddrFrame(error,faultaddr,nil);
+    LLVMHandleNativeError(error,faultaddr,nil,@native);
   end;
 {$else}
 procedure JumpToHandleErrorFrame;
@@ -470,6 +474,13 @@ function syswin32_i386_exception_handler(excep : PExceptionPointers) : Longint;s
             end
           else
             err := 216;
+{$ifdef CPULLVM}
+        STATUS_IN_PAGE_ERROR:
+          begin
+            err := 216;
+            must_reset_fpu := false;
+          end;
+{$endif}
         STATUS_ACCESS_VIOLATION:
           { Athlon prefetch bug? }
           if is_prefetch(pointer(excep^.ContextRecord^.Eip)) then
@@ -511,7 +522,12 @@ function syswin32_i386_exception_handler(excep : PExceptionPointers) : Longint;s
       if (err <> 0) and (exceptLevel < MaxExceptionLevel) then begin
         exceptEip[exceptLevel] := excep^.ContextRecord^.Eip;
         exceptError[exceptLevel] := err;
+{$ifdef CPULLVM}
+        exceptNative[exceptLevel].ExceptionRecord := excep^.ExceptionRecord^;
+        exceptNative[exceptLevel].ResetFPU := must_reset_fpu;
+{$else}
         resetFPU[exceptLevel] := must_reset_fpu;
+{$endif}
         inc(exceptLevel);
 
 {$ifdef CPULLVM}

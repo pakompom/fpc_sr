@@ -76,3 +76,10 @@ Const
 	value
   }
   fmShareDenyNoneFlags : DWord = 3;
+
+{$if defined(CPULLVM) and defined(FPC_USE_PSABIEH)}
+var
+  WinDefaultErrorProc: TErrorProc;
+{ Used by SysUtils after an ErrorProc hook delegates the original fault. }
+function WinNativeErrorObject(error: longint; addr: CodePointer; frame: pointer): TObject;
+{$endif}

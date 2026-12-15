@@ -2101,12 +2101,12 @@ procedure InitWin32Widestrings;
 
 { Platform-specific exception support }
 
-{$if defined(CPULLVM) and defined(CPUX86_64) and not defined(FPC_USE_WIN64_SEH)}
-procedure Win64RunErrorToExcept(error: longint; addr: CodePointer; frame: pointer);
+{$if defined(CPULLVM) and defined(FPC_USE_PSABIEH)}
+procedure WinRunErrorToExcept(error: longint; addr: CodePointer; frame: pointer);
 var
   obj: TObject;
 begin
-  obj:=Win64NativeErrorObject(error,addr,frame);
+  obj:=WinNativeErrorObject(error,addr,frame);
   if obj<>nil then
     raise obj at addr,frame;
   RunErrorToExcept(error,addr,frame);
@@ -2116,7 +2116,9 @@ end;
 function WinExceptionObject(code: Longint; const rec: TExceptionRecord): Exception;
 var
   entry: PExceptMapEntry;
+{$if not (defined(CPULLVM) and defined(FPC_USE_PSABIEH))}
   info: TExceptObject;
+{$endif}
 begin
   entry := FindExceptMapEntry(code);
   if assigned(entry) then
@@ -2126,10 +2128,13 @@ begin
 
   if result is EExternal then
     EExternal(result).FExceptionRecord:=rec;
+{$if not (defined(CPULLVM) and defined(FPC_USE_PSABIEH))}
+  { LLVM raises the object via Pascal raise, which already calls RaiseProc. }
   FillChar(info,SizeOf(info),0);
   info.FObject:=result;
   info.Addr:=rec.ExceptionAddress;
   result.RaisingException(@info);
+{$endif}
 end;
 
 function WinExceptionClass(code: longint): ExceptClass;
@@ -2147,9 +2152,9 @@ end;
 Initialization
   InitWin32Widestrings;
   InitExceptions;       { Initialize exceptions. OS independent }
-{$if defined(CPULLVM) and defined(CPUX86_64) and not defined(FPC_USE_WIN64_SEH)}
-  Win64DefaultErrorProc:=@Win64RunErrorToExcept;
-  ErrorProc:=Win64DefaultErrorProc;
+{$if defined(CPULLVM) and defined(FPC_USE_PSABIEH)}
+  WinDefaultErrorProc:=@WinRunErrorToExcept;
+  ErrorProc:=WinDefaultErrorProc;
 {$endif}
 {$ifdef mswindows}      { Keeps exe size down for systems that do not use SEH }
   ExceptObjProc:=@WinExceptionObject;

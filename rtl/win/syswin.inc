@@ -131,6 +131,82 @@ type
   TExceptClsProc=function(code: Longint): Pointer; { ExceptClass }
 
 
+{$if defined(CPULLVM) and defined(FPC_USE_PSABIEH)}
+type
+  PLLVMNativeError = ^TLLVMNativeError;
+  TLLVMNativeError = record
+    ExceptionRecord: TExceptionRecord;
+    ResetFPU: Boolean;
+  end;
+  PLLVMErrorContext = ^TLLVMErrorContext;
+  TLLVMErrorContext = record
+    Native: PLLVMNativeError;
+    Error: longint;
+    Addr: CodePointer;
+    Frame: pointer;
+  end;
+
+threadvar
+  LLVMErrorContext: PLLVMErrorContext;
+
+function WinNativeErrorObject(error: longint; addr: CodePointer; frame: pointer): TObject;
+var
+  context: PLLVMErrorContext;
+  native: PLLVMNativeError;
+begin
+  WinNativeErrorObject:=nil;
+  context:=LLVMErrorContext;
+  if (context=nil) or (context^.Error<>error) or
+     (context^.Addr<>addr) or (context^.Frame<>frame) then
+    exit;
+  native:=context^.Native;
+  { Consume before calling user code or allocating the exception. A runtime
+    error raised inside the factory must not inherit the original OS record. }
+  context^.Native:=nil;
+  if (native<>nil) and Assigned(ExceptObjProc) then
+    WinNativeErrorObject:=TObject(TExceptObjProc(ExceptObjProc)(error,native^.ExceptionRecord));
+end;
+
+procedure LLVMHandleNativeError(error: longint; addr, frame: pointer;
+  native: PLLVMNativeError); {$ifdef WIN64}[public,alias: 'FPC_WIN64_HANDLE_NATIVE_ERROR'];{$endif}
+var
+  context: TLLVMErrorContext;
+  previous: PLLVMErrorContext;
+  obj: TObject;
+begin
+  if native^.ResetFPU then
+    SysResetFPU;
+  { The unhooked SysUtils path needs no pending context or cleanup unwind.
+    An outer hook's context must still be isolated when it changes ErrorProc. }
+  if Assigned(WinDefaultErrorProc) and
+     (CodePointer(ErrorProc)=CodePointer(WinDefaultErrorProc)) and
+     (LLVMErrorContext=nil) then
+    begin
+      if Assigned(ExceptObjProc) then
+        begin
+          obj:=TObject(TExceptObjProc(ExceptObjProc)(error,native^.ExceptionRecord));
+          if obj<>nil then
+            raise obj at addr,frame;
+        end;
+      HandleErrorAddrFrame(error,addr,frame);
+      exit;
+    end;
+  context.Native:=native;
+  context.Error:=error;
+  context.Addr:=addr;
+  context.Frame:=frame;
+  previous:=LLVMErrorContext;
+  LLVMErrorContext:=@context;
+  try
+    { Preserve ErrorProc, including hooks that replace, delegate or decline
+      translation. SysUtils copies the record before this stack is unwound. }
+    HandleErrorAddrFrame(error,addr,frame);
+  finally
+    LLVMErrorContext:=previous;
+  end;
+end;
+{$endif}
+
 function RunErrorCode(const rec: TExceptionRecord): longint;
 type
   MapEntry = packed record status: uint32; code: int16; end;

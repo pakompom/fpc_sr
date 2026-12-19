@@ -328,16 +328,19 @@ begin
   { windres doesn't like empty include paths }
   if respath='' then
     respath:='.';
-  Replace(s,'$INC',maybequoted(respath));
   if (output=roRes) and (target_res.rcbin='windres') and not RCForceFPCRes then
   begin
+    { LLVM windres treats a trailing backslash in --include as an incomplete escape. }
+    Replace(s,'$INC',WindresFileName(respath));
     { try to find a preprocessor }
     preprocessorbin := respath+'cpp'+source_info.exeext;
     if FileExists(preprocessorbin,true) then
       s:='--preprocessor='+preprocessorbin+' '+s;
     if (srcfilepath<>'') then
       s:='--include '+WindresFileName(srcfilepath)+' '+s;
-  end;
+  end
+  else
+    Replace(s,'$INC',maybequoted(respath));
   Result:=s;
 end;
 

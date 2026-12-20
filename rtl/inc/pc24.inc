@@ -2,7 +2,7 @@
   Double operands (including exact Int32 loads) are never narrowed before the
   operation. Only a binary32 midpoint needs the error-free residual; changing
   the Double approximation by one ulp then makes conversion round correctly.
-  The mask includes binary32 subnormal midpoints. This is intentionally not
+  The test includes binary32 subnormal midpoints. This is intentionally not
   an implementation of x87's extended exponent range or exception state.
   Actual native Extended operands use separate x87 routines below. }
 {$ifdef FPC_HAS_PC24_HELPERS}
@@ -57,21 +57,22 @@ function pc24_fma(a,b,c: Double): Double; cdecl;
 function fpc_pc24_midpoint(v: Double): Boolean; inline;
 var
   u: TPC24DoubleBits;
-  e, discarded: LongInt;
-  significand, mask: QWord;
+  e,shift: LongWord;
 begin
   u.value:=v;
-  e:=(u.bits shr 52) and $7ff;
-  { Most operations are normal binary32 values. Keep their fixed mask
-    ahead of the cold subnormal mask calculation. }
-  if e>=897 then
-    exit((e<=1150) and ((u.bits and QWord($1fffffff))=QWord($10000000)));
-  if e<873 then
-    exit(False);
-  discarded:=926-e;
-  significand:=(u.bits and QWord($000fffffffffffff)) or (QWord(1) shl 52);
-  mask:=(QWord(1) shl discarded)-1;
-  fpc_pc24_midpoint:=(significand and mask)=(QWord(1) shl (discarded-1));
+  { Binary32 midpoints span exponents -150..127. Subtract the first
+    biased exponent (1023-150) so smaller values wrap above 277. }
+  e:=LongWord((u.bits shr 52) and $7ff)-873;
+  { A tie has only the highest discarded bit set. Move it to bit 63.
+    Normals discard 29 bits, subnormals up to 53. At e=0 the low
+    exponent bit supplies the implicit leading one. The shift stays
+    in 11..35 for every input, so both tests can run unconditionally. }
+  shift:=35;
+  if e<24 then
+    shift:=11+e;
+  {$push}{$B+}
+  fpc_pc24_midpoint:=(e<=277) and ((u.bits shl shift)=(QWord(1) shl 63));
+  {$pop}
 end;
 
 function fpc_pc24_adjust(v,error: Double): Single; inline;

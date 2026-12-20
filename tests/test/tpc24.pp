@@ -68,5 +68,14 @@ begin
   Check(Frac(1.99999999999999999)<1.0,17);
   Check(Abs(-1.0000000000000000001)>1.0,18);
   {$pop}
+{$if not defined(CPUI386) or defined(CPULLVM)}
+  { The Double helpers must correct ties at both ends of the Single
+    subnormal range. Native i386 instead keeps the x87 exponent range. }
+  b:=FromBits($3320000000000000); { 2^-205, lost in the Double sum }
+  a:=FromBits($3690000000000000); { halfway between zero and 2^-149 }
+  Check(PCAdd(a,b)=FromBits($36a0000000000000),19);
+  a:=FromBits($380fffffe0000000); { halfway to the smallest normal }
+  Check(PCAdd(a,-b)=FromBits($380fffffc0000000),20);
+{$endif}
   WriteLn('ok');
 end.

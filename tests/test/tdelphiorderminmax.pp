@@ -85,6 +85,9 @@ begin
   E := 0;
   if (DoubleBits(Min(E,D))<>Bits) or
      (DoubleBits(Max(E,D))<>Bits) then Halt(10);
+  { MINSD/MAXSD can raise invalid even for a quiet NaN. Check which
+    operand is returned independently of the target's default trap mask. }
+  SetExceptionMask(GetExceptionMask+[exInvalidOp]);
   Bits := QWord($7ff8000000000000)+ParamCount;
   Move(Bits,D,SizeOf(D));
   E := 3;

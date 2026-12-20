@@ -188,6 +188,11 @@ const
         floatweight : array[tfloattype] of byte =
           (2,3,4,5,0,1,6);
       begin
+        { A C long double can be wider than the Pascal promotion type.
+          Preserve its range in the result as well as the operands. }
+        if (tf_x86_double_extended in target_info.flags) and
+           (is_extended(t1) or is_extended(t2)) then
+          exit(sc80floattype);
         if t1.typ=floatdef then
           begin
             result:=t1;
@@ -3179,7 +3184,7 @@ const
                if (cs_excessprecision in current_settings.localswitches) and
                   not(anf_pc24_lowered in addnodeflags) then
                  begin
-                   resultrealdef:=pbestrealtype^;
+                   resultrealdef:=getbestreal(left.resultdef,right.resultdef);
                    inserttypeconv(right,resultrealdef);
                    inserttypeconv(left,resultrealdef);
                  end

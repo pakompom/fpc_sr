@@ -17,22 +17,20 @@ function fpc_pc24_mul_tail(a,b,tail: Double): Single; compilerproc; inline;
 function fpc_pc24_div_tail(a,b,tail: Double): Single; compilerproc; inline;
 function fpc_pc24_rdiv_tail(a,b,tail: Double): Single; compilerproc; inline;
 function fpc_pc24_unrepresentable_equal(a: Double): Boolean; compilerproc; inline;
-{$if (defined(CPUX86_64) or defined(CPUI386)) and defined(SUPPORT_EXTENDED)}
-{$if defined(CPUX86_64) and defined(CPULLVM)}
+{$ifdef SUPPORT_X87_REAL}
+{$if defined(CPUX86_64) and defined(CPULLVM) and defined(SUPPORT_EXTENDED)}
 function fpc_pc24_round_single(d: Single): Int64; compilerproc;
 function fpc_pc24_trunc_single(d: Single): Int64; compilerproc;
 function fpc_pc24_round(d: Double): Int64; compilerproc;
 function fpc_pc24_trunc(d: Double): Int64; compilerproc;
 {$endif}
-function fpc_pc24_add_extended(a,b: Extended): Extended; compilerproc;
-function fpc_pc24_sub_extended(a,b: Extended): Extended; compilerproc;
-function fpc_pc24_mul_extended(a,b: Extended): Extended; compilerproc;
-function fpc_pc24_div_extended(a,b: Extended): Extended; compilerproc;
-function fpc_pc24_sqr_extended(a: Extended): Extended; compilerproc;
-function fpc_pc24_sqrt_extended(a: Extended): Extended; compilerproc;
-function fpc_pc24_frac_extended(a: Extended): Extended; compilerproc;
-{$endif}
-{$if (defined(CPUX86_64) or defined(CPUI386)) and defined(SUPPORT_EXTENDED)}
-function fpc_pc24_exp_extended(a: Extended): Extended; compilerproc;
+function fpc_pc24_add_extended(a,b: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_sub_extended(a,b: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_mul_extended(a,b: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_div_extended(a,b: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_sqr_extended(a: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_sqrt_extended(a: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_frac_extended(a: TX87Real): TX87Real; compilerproc;
+function fpc_pc24_exp_extended(a: TX87Real): TX87Real; compilerproc;
 {$endif}
 {$endif}

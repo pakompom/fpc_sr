@@ -136,18 +136,6 @@ Type
 
 {$ifdef CPUI386}
   {$define CPU32}
-
-  {$define DEFAULT_EXTENDED}
-
-  {$define SUPPORT_SINGLE}
-  {$define SUPPORT_DOUBLE}
-  {$define SUPPORT_EXTENDED}
-  {$define SUPPORT_COMP}
-
-  {$ifndef FPUNONE}
-    ValReal = Extended;
-  {$endif}
-
   FarPointer = NearFsPointer;
 {$endif CPUI386}
 
@@ -191,9 +179,8 @@ Type
   {$endif}
 {$endif CPUI8086}
 
-{$ifdef CPUX86_64}
+{$if defined(CPUX86_64) or defined(CPUI386)}
 {$ifdef FPC_HAS_TYPE_EXTENDED}
-  { win64 doesn't support the legacy fpu }
   {$define DEFAULT_EXTENDED}
   {$define SUPPORT_EXTENDED}
   {$define SUPPORT_COMP}
@@ -209,7 +196,19 @@ Type
 
   {$define SUPPORT_SINGLE}
   {$define SUPPORT_DOUBLE}
-{$endif CPUX86_64}
+
+  { The C ABI can retain binary80 even with Double-sized Pascal Extended.
+    Keep the x87 helpers and LLVM intrinsics typed accordingly. }
+  {$ifndef FPUNONE}
+    {$if defined(SUPPORT_EXTENDED)}
+      {$define SUPPORT_X87_REAL}
+      TX87Real = Extended;
+    {$elseif sizeof(CExtended)>8}
+      {$define SUPPORT_X87_REAL}
+      TX87Real = CExtended;
+    {$endif}
+  {$endif}
+{$endif}
 
 {$ifdef CPUM68K}
   {$define DEFAULT_DOUBLE}

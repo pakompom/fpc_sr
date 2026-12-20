@@ -97,6 +97,15 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
   the result length, preserving filenames and other strings passed to
   null-terminated APIs. Coverage is in `tests/test/units/fpwidestring`.
 
+- `-dFPC_DOUBLE_EXTENDED` selects 8-byte Pascal `Extended` and `ValReal` on
+  i386 and x86-64. It applies the Win64 real type rules to the target,
+  including integer-backed `Comp` and `Currency`. Use the same setting for
+  the target RTL, packages and program. The compiler rejects a System unit
+  with a different width. Compiler bootstrap builds keep their host defaults.
+  `CExtended` follows the target C ABI, including padded binary80 storage
+  on x86-64 Linux and Intel macOS. Use `ctypes.clongdouble` at C boundaries.
+  The source spelling of Pascal `Extended` still matters for Delphi ordering.
+
 - `{$LEGACYPC24 ON/OFF}` selects 24-bit arithmetic and Delphi binary80 constant
   semantics while preserving declared storage types. It supports LLVM and the
   native ARM64, x86-64, i386 and Wasm32 backends. Native ARM requires

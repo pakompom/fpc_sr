@@ -381,9 +381,9 @@ begin
   fpc_pc24_exp:=fpc_pc24_exp_reduced_impl(fpc_pc24_mul_tail_impl(a,Log2EHi,Log2ELo));
 end;
 
-{$if (defined(CPUX86_64) or defined(CPUI386)) and defined(SUPPORT_EXTENDED)}
+{$ifdef SUPPORT_X87_REAL}
 {$asmmode att}
-{$if defined(CPUX86_64) and defined(CPULLVM)}
+{$if defined(CPUX86_64) and defined(CPULLVM) and defined(SUPPORT_EXTENDED)}
 { Match Win64's conversions for operands that fit in XMM registers.
   Use the hardware result for invalid inputs and honor MXCSR rounding
   for Round. CVT does not flag denormal operands. UCOMI preserves the
@@ -419,7 +419,7 @@ end;
   preserve the caller's rounding mode and restore its original control word.
   When PC24 is already selected, avoid the serializing control-word loads;
   keep the arithmetic and FWAIT unchanged, including unmasked exceptions. }
-function fpc_pc24_add_extended(a,b: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_add_extended(a,b: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -441,7 +441,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_sub_extended(a,b: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_sub_extended(a,b: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -463,7 +463,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_mul_extended(a,b: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_mul_extended(a,b: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -485,7 +485,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_div_extended(a,b: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_div_extended(a,b: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -507,7 +507,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_sqr_extended(a: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_sqr_extended(a: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -529,7 +529,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_sqrt_extended(a: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_sqrt_extended(a: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm
@@ -550,7 +550,7 @@ asm
 .Ldone:
 end;
 
-function fpc_pc24_frac_extended(a: Extended): Extended; compilerproc; assembler;
+function fpc_pc24_frac_extended(a: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, truncw, pc24cw: Word;
 asm
@@ -569,10 +569,8 @@ asm
   fwait
   fldcw oldcw
 end;
-{$endif}
-{$if (defined(CPUX86_64) or defined(CPUI386)) and defined(SUPPORT_EXTENDED)}
-{$asmmode att}
-function fpc_pc24_exp_extended(a: Extended): Extended; compilerproc; assembler;
+
+function fpc_pc24_exp_extended(a: TX87Real): TX87Real; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;
 asm

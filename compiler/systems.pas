@@ -191,7 +191,9 @@ interface
               endianness differs from the host's }
             tf_supports_cross_endian_internal_linker,
             { use the Emscripten ABI for LLVM IR and assembly }
-            tf_wasm_emscripten
+            tf_wasm_emscripten,
+            { Pascal Extended and ValReal use Double, independently of C long double. }
+            tf_x86_double_extended
        );
        psysteminfo = ^tsysteminfo;
        { using packed causes bus errors on processors which require alignment }

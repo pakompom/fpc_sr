@@ -143,7 +143,7 @@ const
       end;
 
 {****************************************************************************
-                       EXTENDED data type routines
+                       ValReal routines
  ****************************************************************************}
 
     {$define FPC_SYSTEM_HAS_ABS}
@@ -151,7 +151,7 @@ const
 {$ifdef CPULLVM}
     assembler;
     asm
-      fldt d
+      {$ifdef SUPPORT_EXTENDED}fldt{$else}fldl{$endif} d
       fabs
 {$else}
     begin
@@ -176,7 +176,7 @@ const
 {$ifdef CPULLVM}
     assembler;
     asm
-      fldt d
+      {$ifdef SUPPORT_EXTENDED}fldt{$else}fldl{$endif} d
       fsqrt
 {$else}
     begin
@@ -185,6 +185,9 @@ const
       result:=0;
 {$endif}
     end;
+    { These implementations read ten-byte arguments, some by raw stack
+      offset. Double uses the shared implementations in genmath.inc. }
+{$ifdef SUPPORT_EXTENDED}
     {$define FPC_SYSTEM_HAS_ARCTAN}
     function fpc_arctan_real(d : ValReal) : ValReal;compilerproc;
 {$ifdef CPULLVM}
@@ -407,11 +410,12 @@ const
       end;
 
 
+{$endif SUPPORT_EXTENDED}
     {$define FPC_SYSTEM_HAS_TRUNC}
     function fpc_trunc_real(d : ValReal) : int64;assembler;compilerproc;
       asm
         subl $12,%esp
-        fldt d
+        {$ifdef SUPPORT_EXTENDED}fldt{$else}fldl{$endif} d
         fnstcw (%esp)
         movw (%esp),%cx
         orw $0x0f00,(%esp)
@@ -431,7 +435,7 @@ const
       var
         res   : int64;
       asm
-        fldt d
+        {$ifdef SUPPORT_EXTENDED}fldt{$else}fldl{$endif} d
         fistpq res
         fwait
         movl res,%eax

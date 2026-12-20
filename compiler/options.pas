@@ -4625,7 +4625,6 @@ procedure read_arguments(cmd:TCmdStr);
         def_system_macro('CPUI386');
         def_system_macro('CPU32');
         def_system_macro('CPUX86');
-        def_system_macro('FPC_HAS_TYPE_EXTENDED');
         def_system_macro('FPC_HAS_TYPE_DOUBLE');
         def_system_macro('FPC_HAS_TYPE_SINGLE');
       {$endif}
@@ -4662,14 +4661,28 @@ procedure read_arguments(cmd:TCmdStr);
         def_system_macro('CPUX64');
         { not supported for now, afaik (FK)
          def_system_macro('FPC_HAS_TYPE_FLOAT128'); }
+      {$endif}
+
+      {$if defined(i386) or defined(x86_64)}
+        { Choose the Pascal real types before parsing the target RTL or
+          its consumers. A local source directive cannot change this ABI. }
+        if defined_macro('FPC_DOUBLE_EXTENDED')
       {$ifndef FPC_SUPPORT_X87_TYPES_ON_WIN64}
-        { normally, win64 doesn't support the legacy fpu }
-        if target_info.system=system_x86_64_win64 then
+           or (target_info.system=system_x86_64_win64)
+      {$endif}
+        then
           begin
+            include(target_info.flags,tf_x86_double_extended);
+            undef_system_macro('FPC_HAS_TYPE_EXTENDED');
             def_system_macro('FPC_CURRENCY_IS_INT64');
             def_system_macro('FPC_COMP_IS_INT64');
+          end
+        else
+          begin
+            exclude(target_info.flags,tf_x86_double_extended);
+            if init_settings.fputype<>fpu_none then
+              def_system_macro('FPC_HAS_TYPE_EXTENDED');
           end;
-      {$endif FPC_SUPPORT_X87_TYPES_ON_WIN64}
       {$endif}
 
       {$ifdef sparc}
@@ -5869,7 +5882,7 @@ begin
 
   if init_settings.fputype<>fpu_none then
     begin
-{$if defined(i386) or defined(i8086)}
+{$ifdef i8086}
       def_system_macro('FPC_HAS_TYPE_EXTENDED');
 {$endif}
       def_system_macro('FPC_HAS_TYPE_SINGLE');
@@ -5879,15 +5892,6 @@ begin
 {$endif}
 {$if defined(m68k)}
       def_system_macro('FPC_INCLUDE_SOFTWARE_LONGWORD_TO_DOUBLE');
-{$endif}
-{$ifdef x86_64}
-{$ifndef FPC_SUPPORT_X87_TYPES_ON_WIN64}
-      { normally, win64 doesn't support the legacy fpu }
-      if target_info.system=system_x86_64_win64 then
-        undef_system_macro('FPC_HAS_TYPE_EXTENDED')
-      else
-{$endif FPC_SUPPORT_X87_TYPES_ON_WIN64}
-        def_system_macro('FPC_HAS_TYPE_EXTENDED');
 {$endif}
     end;
     { Enable now for testing }

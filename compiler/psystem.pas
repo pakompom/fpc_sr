@@ -325,14 +325,12 @@ implementation
           pvmt_name:='pvmt';
  {$ifdef x86}
         create_fpu_types;
-{$ifndef FPC_SUPPORT_X87_TYPES_ON_WIN64}
-        if target_info.system=system_x86_64_win64 then
+        if tf_x86_double_extended in target_info.flags then
           begin
             s64currencytype:=corddef.create(scurrency,low(int64),high(int64),true);
             pbestrealtype:=@s64floattype;
           end
         else
-{$endif FPC_SUPPORT_X87_TYPES_ON_WIN64}
           s64currencytype:=cfloatdef.create(s64currency,true);
 {$endif x86}
 {$ifdef powerpc}
@@ -499,15 +497,15 @@ implementation
               { Android has "long double"="double" even for x86 }
               addtype('CExtended',s64floattype)
             else
-              if tfloatdef(pbestrealtype^).floattype=s80real then
+              if (tfloatdef(pbestrealtype^).floattype=s80real) or
+                 ((tf_x86_double_extended in target_info.flags) and
+                  (target_info.system<>system_x86_64_win64)) then
                 addtype('CExtended',sc80floattype)
               else
                 addtype('CExtended',pbestrealtype^);
           end;
 {$ifdef x86}
-{$ifndef FPC_SUPPORT_X87_TYPES_ON_WIN64}
-        if target_info.system<>system_x86_64_win64 then
-{$endif FPC_SUPPORT_X87_TYPES_ON_WIN64}
+        if not(tf_x86_double_extended in target_info.flags) then
           addtype('Comp',cfloatdef.create(s64comp,true));
 {$endif x86}
         addtype('Currency',s64currencytype);
@@ -726,10 +724,8 @@ implementation
         oldcurrentmodule : tmodule;
         pvmt_name : shortstring;
       begin
-{$ifndef FPC_SUPPORT_X87_TYPES_ON_WIN64}
-        if target_info.system=system_x86_64_win64 then
+        if tf_x86_double_extended in target_info.flags then
           pbestrealtype:=@s64floattype;
-{$endif FPC_SUPPORT_X87_TYPES_ON_WIN64}
 
         oldcurrentmodule:=current_module;
         set_current_module(nil);
@@ -771,6 +767,10 @@ implementation
             loadtype('s64real',s64floattype);
             loadtype('s80real',s80floattype);
             loadtype('sc80real',sc80floattype);
+{$if defined(i386) or defined(x86_64)}
+            if search_system_type('EXTENDED').typedef.size<>pbestrealtype^.size then
+              Comment(V_Fatal,'System unit uses a different Extended size. Rebuild the RTL and program with matching FPC_DOUBLE_EXTENDED settings.');
+{$endif}
           end;
         loadtype('s64currency',s64currencytype);
         loadtype('boolean',pasbool1type);

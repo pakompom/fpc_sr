@@ -62,7 +62,7 @@ type
 {$ifndef FPUNONE}
   cfloat                 = single;             pcfloat                = ^cfloat;
   cdouble                = double;             pcdouble               = ^cdouble;
-  clongdouble            = extended;           pclongdouble           = ^clongdouble;
+  clongdouble            = cextended;          pclongdouble           = ^clongdouble;
 {$endif}
 
 // csize_t is defined in the operatingsystem dependant ptypes.inc

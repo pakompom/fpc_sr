@@ -13,6 +13,7 @@
 **********************************************************************}
 
 {$ASMMODE ATT}
+{$ifdef FPC_HAS_TYPE_EXTENDED}
 {$define FPC_MATH_HAS_ARCTAN2}
 function arctan2(y,x : float) : float;assembler;
   asm
@@ -23,7 +24,6 @@ function arctan2(y,x : float) : float;assembler;
   end;
 
 
-{$define FPC_MATH_HAS_SINCOS}
 procedure sincos(theta : extended;out sinus,cosinus : extended);assembler;
   asm
     fldt theta
@@ -32,8 +32,9 @@ procedure sincos(theta : extended;out sinus,cosinus : extended);assembler;
     fstpt (%eax)
     fwait
   end;
+{$endif}
 
-
+{$define FPC_MATH_HAS_SINCOS}
 procedure sincos(theta : double;out sinus,cosinus : double);assembler;
   asm
     fldl theta
@@ -54,6 +55,7 @@ procedure sincos(theta : single;out sinus,cosinus : single);assembler;
   end;
 
 
+{$ifdef FPC_HAS_TYPE_EXTENDED}
 {$define FPC_MATH_HAS_TAN}
 function tan(x : float) : float;assembler;
   asm
@@ -84,6 +86,7 @@ function log2(x : float) : float;assembler;
   end;
 
 
+{$endif}
 {$define FPC_MATH_HAS_DIVMOD}
 procedure DivMod(Dividend: Integer; Divisor: Word; var Result, Remainder: Word);assembler;
 asm

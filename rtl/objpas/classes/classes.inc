@@ -73,8 +73,7 @@ var
 { system independent threading code }
 
 var
-  { event executed by SynchronizeInternal to wake main thread if it sleeps in
-    CheckSynchronize }
+  { Wakes CheckSynchronize for queued work or completion of a WaitFor target. }
   SynchronizeTimeoutEvent: PRtlEvent;
   { the head of the queue containing the entries to be Synchronized - Nil if the
     queue is empty }
@@ -84,7 +83,7 @@ var
   ThreadQueueTail: TThread.PThreadQueueEntry;
   { used for serialized access to the queue }
   ThreadQueueLock: TRtlCriticalSection;
-  { usage counter for ThreadQueueLock }
+  { Keep the queue locks and wake event alive until the last thread exits. }
   ThreadQueueLockCounter : longint;
   { this list holds all instances of external threads that need to be freed at
     the end of the program }
@@ -283,6 +282,56 @@ function ThreadProc(ThreadObjPtr: Pointer): PtrInt;
 {$endif}
   end;
 
+{$if defined(unix) or defined(FPC_WASM_THREADS) or defined(SWITCH)}
+{$define FPC_WAITFOR_CHECKSYNCHRONIZE}
+var
+  { Removing queued callbacks can release managed references whose destructors
+    join a worker while holding ThreadQueueLock. Completion needs its own lock. }
+  ThreadWaitLock: TRtlCriticalSection;
+  MainWaitTarget: TThread;
+
+procedure SignalThreadFinished(aThread: TThread);
+begin
+  System.EnterCriticalSection(ThreadWaitLock);
+  try
+    aThread.FFinished:=True;
+    if MainWaitTarget=aThread then
+      RtlEventSetEvent(SynchronizeTimeoutEvent);
+  finally
+    System.LeaveCriticalSection(ThreadWaitLock);
+  end;
+end;
+
+procedure WaitForThreadSynchronize(aThread: TThread);
+var
+  PreviousTarget: TThread;
+begin
+  if GetCurrentThreadID<>MainThreadID then
+    Exit;
+  { Register and test under the same lock as completion. The event retains a
+    signal even if the worker exits just before CheckSynchronize starts waiting. }
+  System.EnterCriticalSection(ThreadWaitLock);
+  PreviousTarget:=MainWaitTarget;
+  MainWaitTarget:=aThread;
+  try
+    while not aThread.FFinished do
+      begin
+        { Run Synchronize and OnTerminate outside the lock. A callback can
+          itself call WaitFor, temporarily replacing the outer target. }
+        System.LeaveCriticalSection(ThreadWaitLock);
+        try
+          CheckSynchronize(100);
+        finally
+          System.EnterCriticalSection(ThreadWaitLock);
+        end;
+      end;
+  finally
+    MainWaitTarget:=PreviousTarget;
+    System.LeaveCriticalSection(ThreadWaitLock);
+  end;
+end;
+{$endif}
+
 { system-dependent code }
 {$i tthread.inc}
 
@@ -306,6 +355,21 @@ begin
 end;
 
 
+{$ifdef FPC_HAS_FEATURE_THREADING}
+procedure ReleaseThreadQueue;
+begin
+  if InterlockedDecrement(ThreadQueueLockCounter)=0 then
+    begin
+      RtlEventDestroy(SynchronizeTimeoutEvent);
+{$ifdef FPC_WAITFOR_CHECKSYNCHRONIZE}
+      DoneCriticalSection(ThreadWaitLock);
+{$endif}
+      DoneCriticalSection(ThreadQueueLock);
+    end;
+end;
+{$endif}
+
+
 destructor TThread.Destroy;
 begin
   if not FExternalThread then begin
@@ -318,8 +382,8 @@ begin
   RemoveQueuedEvents(Self);
   DoneSynchronizeEvent;
 {$ifdef FPC_HAS_FEATURE_THREADING}
-  if FThreadQueueLockCounted and (InterlockedDecrement(ThreadQueueLockCounter)=0) then
-    DoneCriticalSection(ThreadQueueLock);
+  if FThreadQueueLockCounted then
+    ReleaseThreadQueue;
 {$endif}
   { set CurrentThreadVar to Nil? }
   inherited Destroy;
@@ -2954,6 +3018,9 @@ begin
   SynchronizeTimeoutEvent:=RtlEventCreate;
   InterlockedIncrement(ThreadQueueLockCounter);
   InitCriticalSection(ThreadQueueLock);
+{$ifdef FPC_WAITFOR_CHECKSYNCHRONIZE}
+  InitCriticalSection(ThreadWaitLock);
+{$endif}
   MainThreadID:=GetCurrentThreadID;
 {$else}
   MainThreadID:=0{GetCurrentThreadID};
@@ -3023,7 +3090,6 @@ begin
     end;
   FreeAndNil(ExternalThreads);
 {$ifdef FPC_HAS_FEATURE_THREADING}
-  RtlEventDestroy(SynchronizeTimeoutEvent);
   try
     System.EnterCriticalSection(ThreadQueueLock);
 {$endif}
@@ -3041,8 +3107,7 @@ begin
   finally
     System.LeaveCriticalSection(ThreadQueueLock);
   end;
-  if InterlockedDecrement(ThreadQueueLockCounter)=0 then
-    DoneCriticalSection(ThreadQueueLock);
+  ReleaseThreadQueue;
 {$endif}
 end;
 

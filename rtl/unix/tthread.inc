@@ -136,7 +136,7 @@ begin
       EndThread(Result);
       exit;
     end;
-  LThread.FFinished := True;
+  SignalThreadFinished(LThread);
   if LFreeOnTerminate then
     begin
       { threads in WaitFor join this thread and free the object }
@@ -267,14 +267,7 @@ begin
   { a FreeOnTerminate thread that finished without waiters has freed itself }
   if InterlockedIncrement(FWaitState)=WaitStateDone+1 then
     exit(0);
-  If (MainThreadID=GetCurrentThreadID) then
-    {
-     FFinished is set after DoTerminate, which does a synchronize of OnTerminate,
-     so make sure synchronize works (or indeed any other synchronize that may be
-     in progress)
-    }
-    While not FFinished do
-      CheckSynchronize(100);
+  WaitForThreadSynchronize(Self);
   WaitFor := WaitForThreadTerminate(FHandle, 0);
   { should actually check for errors in WaitForThreadTerminate, but no }
   { error api is defined for that function                             }

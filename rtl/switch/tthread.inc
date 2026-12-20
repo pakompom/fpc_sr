@@ -71,7 +71,7 @@ begin
   Result := LThread.FReturnValue;
   LFreeOnTerminate := LThread.FreeOnTerminate;
   LThread.DoTerminate;
-  LThread.FFinished := True;
+  SignalThreadFinished(LThread);
   if LFreeOnTerminate then begin
     LThread.Free;
   end;
@@ -156,14 +156,7 @@ begin
 end;
 function TThread.WaitFor: Integer;
 begin
-  if (MainThreadID = GetCurrentThreadID) then
-    {
-     FFinished is set after DoTerminate, which does a synchronize of OnTerminate,
-     so make sure synchronize works (or indeed any other synchronize that may be
-     in progress)
-    }
-    while not FFinished do
-      CheckSynchronize(100);
+  WaitForThreadSynchronize(Self);
   WaitFor := WaitForThreadTerminate(FThreadID, -1);
   { should actually check for errors in WaitForThreadTerminate, but no }
   { error api is defined for that function                             }

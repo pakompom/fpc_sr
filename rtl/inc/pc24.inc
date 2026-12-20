@@ -121,13 +121,23 @@ begin
 end;
 
 function fpc_pc24_div_impl(a,b: Double): Single; inline;
+const
+  Scale = 3.4028236692093846346e38; { 2^128 }
 var
   v,error: Double;
 begin
   v:=a/b;
   if fpc_pc24_midpoint(v) then
     begin
-      { Only the sign is needed. Avoid dividing a tiny residual by b. }
+      { Even a normal quotient can have a residual smaller than the
+        least Double. The product v*b has at most 25+53 bits. Scale
+        tiny operands together to keep those bits above underflow.
+        At a Single midpoint |b| is at most about 2^150 times |a|. }
+      if Abs(a)<1.0e-250 then
+        begin
+          a:=a*Scale;
+          b:=b*Scale;
+        end;
       error:=pc24_fma(-v,b,a);
       if b<0 then
         error:=-error;

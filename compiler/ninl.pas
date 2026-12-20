@@ -4644,7 +4644,7 @@ implementation
                   pc24proc:='fpc_pc24_sqr'
                 else
                   pc24proc:='fpc_pc24_sqrt';
-                hp:=ccallnode.createintern(pc24proc,
+                hp:=pc24_rounding_call(self,pc24proc,
                   ccallparanode.create(temp_pnode^,nil));
               end;
             temp_pnode^:=nil;

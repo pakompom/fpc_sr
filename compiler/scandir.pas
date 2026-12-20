@@ -456,6 +456,12 @@ unit scandir;
       end;
 
 
+    procedure dir_pc24_compact;
+      begin
+        do_localswitch(cs_pc24_compact);
+      end;
+
+
     procedure dir_delphi_order;
       begin
         do_localswitch(cs_delphi_order);
@@ -2277,6 +2283,7 @@ unit scandir;
         AddDirective('ERROR',directive_all, @dir_error);
         AddDirective('ERRORC',directive_mac, @dir_error);
         AddDirective('LEGACYPC24',directive_all, @dir_legacy_pc24);
+        AddDirective('PC24COMPACT',directive_all, @dir_pc24_compact);
         AddDirective('DELPHIORDER',directive_all, @dir_delphi_order);
         AddDirective('DELPHIINTEGER32',directive_all, @dir_delphi_integer32);
         AddDirective('EXCESSPRECISION',directive_all, @dir_excessprecision);

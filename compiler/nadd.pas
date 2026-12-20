@@ -142,6 +142,7 @@ interface
     function pc24_needs_extended(p: tnode): boolean;
     function pc24_uses_x87: boolean;
     procedure pc24_narrow_single(var p: tnode);
+    function pc24_rounding_call(op: tnode; const name: string; params: tnode): tnode;
 
     var
        { caddnode is used to create nodes of the add type }
@@ -493,6 +494,16 @@ const
       end;
 
 
+    function pc24_rounding_call(op: tnode; const name: string; params: tnode): tnode;
+      begin
+        { Capture the source operation's policy before the tree can be
+          copied into another unit or expanded under different switches. }
+        result:=ccallnode.createintern(name,params);
+        if cs_pc24_compact in op.localswitches then
+          include(tcallnode(result).callnodeflags,cnf_no_inline);
+      end;
+
+
     function taddnode.lower_pc24: tnode;
       var
         op: taddnode;
@@ -629,7 +640,7 @@ const
                   else internalerror(2026100703);
                 end;
                 inserttypeconv(argument,s64floattype);
-                result:=ccallnode.createintern(procname,
+                result:=pc24_rounding_call(self,procname,
                   ccallparanode.create(crealconstnode.create(lo,s64floattype),
                     ccallparanode.create(crealconstnode.create(hi,s64floattype),
                       ccallparanode.create(argument,nil))));
@@ -679,7 +690,7 @@ const
               slashn: procname:='fpc_pc24_div';
               else internalerror(2026100701);
             end;
-            result:=ccallnode.createintern(procname,
+            result:=pc24_rounding_call(self,procname,
               ccallparanode.create(right,ccallparanode.create(left,nil)));
           end;
         left:=nil;

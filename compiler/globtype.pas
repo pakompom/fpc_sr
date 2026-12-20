@@ -187,7 +187,9 @@ interface
          { Delphi 2007 expression and argument evaluation order. }
          cs_delphi_order,
          { Delphi integer expression promotion, independent of target word size. }
-         cs_delphi_integer32
+         cs_delphi_integer32,
+         { Share PC24 rounding helpers at the operation site. }
+         cs_pc24_compact
        );
        tlocalswitches = set of tlocalswitch;
 

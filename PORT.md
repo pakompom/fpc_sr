@@ -108,6 +108,11 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
   emulation, or preserve x87's exponent range in the Single/Double paths.
   Constants and inline routines retain their defining unit's arithmetic mode.
 
+- `{$PC24COMPACT ON/OFF}` controls code size under `LEGACYPC24`. With it on,
+  mixed arithmetic, split literals and Double Sqr/Sqrt share the RTL rounding
+  helpers. Single fast paths and ordinary inline routines are unchanged.
+  The default is off. The switch follows the source operation through inlining.
+
 - LLVM uses retained binary80 literal bits for x86 Extended expressions and
   typed constants, including array and record initializers. This preserves
   low bits even when the build host's Extended type is Double. With

@@ -101,12 +101,24 @@ compiler, runtime library, and the `rtl-objpas`, `fcl-base`, `fcl-process`, and
   semantics while preserving declared storage types. It supports LLVM and the
   native ARM64, x86-64, i386 and Wasm32 backends. Native ARM requires
   double-precision VFP (VFPv2 or later). Single/Double expressions use hardware
-  operations with corrections at rounding boundaries; native i386 arithmetic
+  operations with corrections at rounding boundaries. Native i386 arithmetic
   and x86 Extended operands use x87 helpers. Both Wasm backends use a software FMA
   for the residual corrections. The mode requires nearest-even rounding and
   `-OoNOFASTMATH`. It does not provide general x87 exception or transcendental
   emulation, or preserve x87's exponent range in the Single/Double paths.
   Constants and inline routines retain their defining unit's arithmetic mode.
+
+  Comparisons can use the smallest common type that holds both operands
+  exactly, even through Delphi ordering temporaries. A Single square root
+  always fits the Single exponent range for positive finite inputs. A sum
+  or difference of Singles can also use Single when stored directly to it.
+  A wider intermediate can still matter in expressions such as `Sqr(a+b)`.
+
+  On LLVM x86-64 targets with 80-bit Extended, `Round` and `Trunc` use SSE
+  for proven Single and Double inputs. Keep x87 and MXCSR rounding and
+  exception settings in sync with the RTL and leave gradual underflow enabled.
+  Read combined exception flags through `GetExceptions`. The hardware unit
+  raising a flag can change.
 
 - `{$PC24COMPACT ON/OFF}` controls code size under `LEGACYPC24`. With it on,
   mixed arithmetic, split literals and Double Sqr/Sqrt share the RTL rounding

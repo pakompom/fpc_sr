@@ -4609,7 +4609,11 @@ implementation
                 trealconstnode(result).pc24_value:=pc24folded;
                 exit;
               end;
-            if pc24_uses_x87 or pc24_needs_extended(temp_pnode^) then
+            { The square root of any positive finite Single is normal in
+              Single, even if an ordering block widened its return type. }
+            if pc24_uses_x87 or
+               (pc24_needs_extended(temp_pnode^) and
+                not ((inlinenumber=in_sqrt_real) and pc24_is_single_operand(temp_pnode^))) then
               begin
                 if not(target_info.cpu in [systems.cpu_i386,systems.cpu_x86_64]) then
                   begin
@@ -4626,7 +4630,7 @@ implementation
               end
             else if pc24_is_single_operand(temp_pnode^) then
               begin
-                pc24_narrow_single(temp_pnode^);
+                pc24_use_operand_type(temp_pnode^,s32floattype);
                 if inlinenumber=in_sqrt_real then
                   begin
                     hp:=cinlinenode.create(in_sqrt_real,false,temp_pnode^);

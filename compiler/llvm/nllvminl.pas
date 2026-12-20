@@ -408,12 +408,37 @@ implementation
         bits, condition, fastcall, slowcall: tnode;
         callparameters: tcallparanode;
         intrinsic, helper: string;
+{$ifdef x86_64}
+        inputdef: tdef;
+{$endif}
 {$endif}
       begin
         result:=nil;
 {$if defined(aarch64) or defined(x86_64) or defined(wasm32)}
-        { Use the native Double conversion ABI. Targets whose RTL takes
-          Extended retain its x87 rounding semantics. Invalid values still
+{$ifdef x86_64}
+        { The ValReal prototype widens Singles and Doubles to Extended.
+          Keep those operands in XMM registers like native x86-64 FPC.
+          Preserve actual Extended inputs, including exact Int64 loads.
+          Use RTL calls because LLVM's ordinary x86 conversion intrinsics
+          can be removed or reused across rounding mode changes. }
+        if (cs_legacy_pc24 in localswitches) and is_extended(pbestrealtype^) then
+          begin
+            inputdef:=pc24_operand_type(left);
+            if not assigned(inputdef) then exit;
+            pc24_use_operand_type(left,inputdef);
+            if inlinenumber=in_round_real then
+              helper:='fpc_pc24_round'
+            else
+              helper:='fpc_pc24_trunc';
+            if is_single(inputdef) then
+              helper:=helper+'_single';
+            result:=ccallnode.createintern(helper,ccallparanode.create(left,nil));
+            include(tcallnode(result).callnodeflags,cnf_check_fpu_exceptions);
+            left:=nil;
+            exit;
+          end;
+{$endif}
+        { Use the native Double conversion ABI. Invalid values still
           go through the target RTL, which determines their result. }
         if (current_settings.llvmversion<llvmver_17_0) or
            not is_double(pbestrealtype^) then

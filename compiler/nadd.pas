@@ -138,10 +138,11 @@ interface
        end;
        taddnodeclass = class of taddnode;
 
+    function pc24_operand_type(p: tnode): tdef;
     function pc24_is_single_operand(p: tnode): boolean;
     function pc24_needs_extended(p: tnode): boolean;
     function pc24_uses_x87: boolean;
-    procedure pc24_narrow_single(var p: tnode);
+    procedure pc24_use_operand_type(var p: tnode; def: tdef);
     function pc24_rounding_call(op: tnode; const name: string; params: tnode): tnode;
 
     var
@@ -218,28 +219,46 @@ const
       end;
 
 
+    function pc24_widening(p: tnode): boolean;
+      begin
+        { Every 8/16-bit integer fits exactly in Single. Keep wider integer
+          loads and any conversion that could already have rounded its input. }
+        result:=(p.nodetype=typeconvn) and is_real_or_cextended(p.resultdef) and
+          (is_real_or_cextended(ttypeconvnode(p).left.resultdef) or
+           (is_integer(ttypeconvnode(p).left.resultdef) and
+            (ttypeconvnode(p).left.resultdef.size<=2))) and
+          (p.resultdef.size>=ttypeconvnode(p).left.resultdef.size);
+      end;
+
+
+    function pc24_operand_type(p: tnode): tdef;
+      begin
+        { Return a hardware type that represents the input exactly, or nil
+          when the original precision is required. In particular a binary80
+          literal can have bits below its nearest Double. }
+        if not assigned(p) then
+          exit(nil);
+        if p.nodetype=blockn then
+          exit(pc24_operand_type(GetLastStatement(p)));
+        if pc24_widening(p) then
+          exit(pc24_operand_type(ttypeconvnode(p).left));
+        if p.nodetype=realconstn then
+          begin
+            if pc24_exact_single(trealconstnode(p).pc24_value) then exit(s32floattype);
+            if pc24_exact_double(trealconstnode(p).pc24_value) then exit(s64floattype);
+            exit(nil);
+          end;
+        if is_single(p.resultdef) or (is_integer(p.resultdef) and (p.resultdef.size<=2)) then
+          exit(s32floattype);
+        if is_double(p.resultdef) then
+          exit(s64floattype);
+        result:=nil;
+      end;
+
+
     function pc24_is_single_operand(p: tnode): boolean;
       begin
-        if not assigned(p) then
-          exit(false);
-        { A generated statement block returns its last expression. Prefix
-          statements affect evaluation order, but not that value's precision. }
-        if p.nodetype=blockn then
-          exit(pc24_is_single_operand(GetLastStatement(p)));
-        { Widening a known Single does not create more significant bits. This
-          includes a PC24 result wrapped back into the source expression type. }
-        if (p.nodetype=typeconvn) and
-           is_fpu(p.resultdef) and
-           (is_fpu(ttypeconvnode(p).left.resultdef) or
-            is_integer(ttypeconvnode(p).left.resultdef)) and
-           (p.resultdef.size>=ttypeconvnode(p).left.resultdef.size) then
-          exit(pc24_is_single_operand(ttypeconvnode(p).left));
-        if p.nodetype=realconstn then
-          exit(pc24_exact_single(trealconstnode(p).pc24_value));
-        { Every 8/16-bit integer is exactly representable as Single. Keep
-          wider integer loads exact until their original arithmetic executes. }
-        result:=is_single(p.resultdef) or
-          (is_integer(p.resultdef) and (p.resultdef.size<=2));
+        result:=pc24_operand_type(p)=s32floattype;
       end;
 
 
@@ -261,8 +280,8 @@ const
       var
         hi,lo: double;
       begin
-        { Ignore only widening conversions: a Double explicitly stored by
-          the source remains a binary64 operand even when later promoted. }
+        { Keep the exponent range of Extended operations. Knowing the width
+          of a block's final value alone does not bound the next result. }
         while (p.nodetype=typeconvn) and is_fpu(p.resultdef) and
               is_fpu(ttypeconvnode(p).left.resultdef) and
               (p.resultdef.size>=ttypeconvnode(p).left.resultdef.size) do
@@ -273,25 +292,21 @@ const
       end;
 
 
-    procedure pc24_narrow_single(var p: tnode);
+    procedure pc24_use_operand_type(var p: tnode; def: tdef);
       var
         operand: tnode;
       begin
         { The proof has established that these widening conversions add no
           information. Remove them explicitly: LLVM constrained conversions
           intentionally cannot optimize the round trip away. }
-        while (p.nodetype=typeconvn) and is_fpu(p.resultdef) and
-              (is_fpu(ttypeconvnode(p).left.resultdef) or
-               (is_integer(ttypeconvnode(p).left.resultdef) and
-                (ttypeconvnode(p).left.resultdef.size<=2))) and
-              (p.resultdef.size>=ttypeconvnode(p).left.resultdef.size) do
+        while pc24_widening(p) do
           begin
             operand:=ttypeconvnode(p).left;
             ttypeconvnode(p).left:=nil;
             p.free;
             p:=operand;
           end;
-        inserttypeconv(p,s32floattype);
+        inserttypeconv(p,def);
       end;
 
 
@@ -312,9 +327,13 @@ const
         { Keep proven PC24 precision across ordering temporaries. Otherwise a
           later operation sees an arbitrary Double and needs midpoint/tail
           correction even though this value has already rounded to Single.
-          Retain the original expression, including explicit conversions. }
-        if preserve_pc24 and is_fpu(sourcedef) and pc24_is_single_operand(first^) then
-          tempdef:=s32floattype;
+          Avoid a widen/store/narrow round trip after the order is fixed.
+          The temporary is still exposed below with the original type. }
+        if preserve_pc24 and is_real_or_cextended(sourcedef) and pc24_is_single_operand(first^) then
+          begin
+            tempdef:=s32floattype;
+            pc24_use_operand_type(first^,tempdef);
+          end;
         temp:=ctempcreatenode.create(tempdef,tempdef.size,tt_persistent,true);
         addstatement(statements,temp);
         addstatement(statements,cassignmentnode.create(ctemprefnode.create(temp),first^));
@@ -367,6 +386,19 @@ const
           exit;
         source_demand:=delphi_source_demand(self);
         source_extended:=delphi_source_extended(self);
+        { A sum or difference stored directly to Single cannot carry a wider
+          exponent forward. Even subnormal sums are exact multiples of 2^-149.
+          This does not hold for products or quotients. Decide after fixing
+          the evaluation order and before capturing either operand. }
+        if (cs_legacy_pc24 in localswitches) and (nodetype in [addn,subn]) and
+           is_extended(left.resultdef) and not pc24_uses_x87 and
+           assigned(aktassignmentnode) and (aktassignmentnode.right=self) and
+           is_single(aktassignmentnode.left.resultdef) and
+           pc24_is_single_operand(left) and pc24_is_single_operand(right) then
+          begin
+            pc24_use_operand_type(left,s32floattype);
+            pc24_use_operand_type(right,s32floattype);
+          end;
         sequence:=delphi_capture_first(left,right,firstleft,
           cs_legacy_pc24 in localswitches,statements,captured);
         if not assigned(sequence) then exit;
@@ -413,6 +445,7 @@ const
         order: longint;
         truth: boolean;
         c,arg: tnode;
+        ld,rd: tdef;
         d: double;
         hd: tpc24real;
       begin
@@ -450,7 +483,23 @@ const
             c:=left;
             arg:=right;
           end;
-        if not assigned(c) then exit;
+        if not assigned(c) then
+          begin
+            { Delphi mode promotes even two Single variables to Extended.
+              A comparison cannot produce a wider floating-point result.
+              After scheduling, compare in the smallest common exact type. }
+            if pc24_uses_x87 or is_single(left.resultdef) then exit;
+            ld:=pc24_operand_type(left);
+            rd:=pc24_operand_type(right);
+            if not assigned(ld) or not assigned(rd) then exit;
+            if rd.size>ld.size then ld:=rd;
+            if ld.size>=left.resultdef.size then exit;
+            pc24_use_operand_type(left,ld);
+            pc24_use_operand_type(right,ld);
+            resultrealdef:=ld;
+            include(addnodeflags,anf_pc24_lowered);
+            exit;
+          end;
         if arg.resultdef.size>8 then
           begin
             { Native binary80 comparison already uses the exact literal. }
@@ -655,8 +704,8 @@ const
           end;
         if pc24_is_single_operand(left) and pc24_is_single_operand(right) then
           begin
-            pc24_narrow_single(left);
-            pc24_narrow_single(right);
+            pc24_use_operand_type(left,s32floattype);
+            pc24_use_operand_type(right,s32floattype);
             op:=caddnode.create(nodetype,left,right);
             op.localswitches:=localswitches;
             include(op.addnodeflags,anf_pc24_lowered);

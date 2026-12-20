@@ -382,13 +382,43 @@ begin
 end;
 
 {$if (defined(CPUX86_64) or defined(CPUI386)) and defined(SUPPORT_EXTENDED)}
+{$asmmode att}
+{$if defined(CPUX86_64) and defined(CPULLVM)}
+{ Match Win64's conversions for operands that fit in XMM registers.
+  Use the hardware result for invalid inputs and honor MXCSR rounding
+  for Round. CVT does not flag denormal operands. UCOMI preserves the
+  denormal-operand exception of the original x87 load. }
+function fpc_pc24_round_single(d: Single): Int64; compilerproc; assembler; nostackframe;
+asm
+  ucomiss %xmm0,%xmm0
+  cvtss2si %xmm0,%rax
+end;
+
+function fpc_pc24_trunc_single(d: Single): Int64; compilerproc; assembler; nostackframe;
+asm
+  ucomiss %xmm0,%xmm0
+  cvttss2si %xmm0,%rax
+end;
+
+function fpc_pc24_round(d: Double): Int64; compilerproc; assembler; nostackframe;
+asm
+  ucomisd %xmm0,%xmm0
+  cvtsd2si %xmm0,%rax
+end;
+
+function fpc_pc24_trunc(d: Double): Int64; compilerproc; assembler; nostackframe;
+asm
+  ucomisd %xmm0,%xmm0
+  cvttsd2si %xmm0,%rax
+end;
+{$endif}
+
 { Native binary80 operands cannot be narrowed to Double before an operation.
   Keep the complete operation inside one assembler routine so the compiler
   cannot move arithmetic across the precision-control changes. These routines
   preserve the caller's rounding mode and restore its original control word.
   When PC24 is already selected, avoid the serializing control-word loads;
   keep the arithmetic and FWAIT unchanged, including unmasked exceptions. }
-{$asmmode att}
 function fpc_pc24_add_extended(a,b: Extended): Extended; compilerproc; assembler;
 var
   oldcw, pc24cw: Word;

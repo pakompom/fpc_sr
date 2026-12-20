@@ -120,28 +120,58 @@ begin
   fpc_pc24_mul_impl:=Single(v);
 end;
 
-function fpc_pc24_div_impl(a,b: Double): Single; inline;
+{ A split binary80 literal differs from its leading Double by at most
+  half a Double ulp. If the tail changes the rounded product or quotient,
+  the leading result is at a Single midpoint or one Double step away.
+  Every midpoint has at least 28 trailing zero bits. Group it with both
+  neighbours for the test only, keeping the original result on a miss. }
+function pc24_midpoint_candidate(v: Double): Double; inline;
+var
+  u: TPC24DoubleBits;
+begin
+  u.value:=v;
+  u.bits:=(u.bits+2) and not QWord(3);
+  pc24_midpoint_candidate:=u.value;
+end;
+
+type
+  TPC24DivTail = (dtNone,dtNumerator,dtDenominator);
+
+function fpc_pc24_div_impl(a,b,tail: Double; part: TPC24DivTail): Single; inline;
 const
   Scale = 3.4028236692093846346e38; { 2^128 }
 var
-  v,error: Double;
+  v,t,error: Double;
 begin
   v:=a/b;
-  if fpc_pc24_midpoint(v) then
+  t:=v;
+  if part<>dtNone then
+    t:=pc24_midpoint_candidate(v);
+  if fpc_pc24_midpoint(t) then
     begin
       { Even a normal quotient can have a residual smaller than the
-        least Double. The product v*b has at most 25+53 bits. Scale
+        least Double. The product t*b has at most 25+53 bits. Scale
         tiny operands together to keep those bits above underflow.
         At a Single midpoint |b| is at most about 2^150 times |a|. }
       if Abs(a)<1.0e-250 then
         begin
           a:=a*Scale;
           b:=b*Scale;
+          if part<>dtNone then
+            tail:=tail*Scale;
         end;
-      error:=pc24_fma(-v,b,a);
+      { Compare the exact numerator with t times the denominator.
+        Cancellation makes the leading residual exact here, and a
+        literal tail has at most 11 bits, so t*tail is exact too. }
+      error:=pc24_fma(-t,b,a);
+      case part of
+        dtNone: ;
+        dtNumerator: error:=error+tail;
+        dtDenominator: error:=error-t*tail;
+      end;
       if b<0 then
         error:=-error;
-      exit(fpc_pc24_adjust(v,error));
+      exit(fpc_pc24_adjust(t,error));
     end;
   fpc_pc24_div_impl:=Single(v);
 end;
@@ -197,65 +227,24 @@ begin
   fpc_pc24_rsub_tail_impl:=fpc_pc24_add_tail_impl(-a,b,tail);
 end;
 
-function fpc_pc24_sum3(x,y,z: Double): Double; inline;
-var
-  t: Double;
-begin
-  { Adding the two largest terms first preserves the sign of their exact
-    sum with the third, even when the leading residuals cancel. }
-  if Abs(x)<Abs(y) then begin t:=x; x:=y; y:=t; end;
-  if Abs(y)<Abs(z) then begin t:=y; y:=z; z:=t; end;
-  if Abs(x)<Abs(y) then begin t:=x; x:=y; y:=t; end;
-  fpc_pc24_sum3:=(x+y)+z;
-end;
-
 function fpc_pc24_mul_tail_impl(a,b,tail: Double): Single; inline;
 var
-  p,q,v,z,e: Double;
+  v,t,error: Double;
 begin
-  p:=a*b;
-  q:=a*tail;
-  v:=p+q;
-  if fpc_pc24_midpoint(v) then
+  v:=a*b;
+  t:=pc24_midpoint_candidate(v);
+  if fpc_pc24_midpoint(t) then
     begin
-      z:=v-p;
-      e:=(p-(v-z))+(q-z);
-      e:=fpc_pc24_sum3(e,pc24_fma(a,b,-p),pc24_fma(a,tail,-q));
-      exit(fpc_pc24_adjust(v,e));
+      { In units of ulp(a)*ulp(b), |a*tail| is at most 2^52.
+        If it can cancel a*b-t, that difference is exact. Otherwise
+        rounding the difference cannot change which term dominates. }
+      error:=pc24_fma(a,b,-t);
+      error:=pc24_fma(a,tail,error);
+      exit(fpc_pc24_adjust(t,error));
     end;
   fpc_pc24_mul_tail_impl:=Single(v);
 end;
 
-function fpc_pc24_div_tail_impl(a,b,tail: Double): Single; inline;
-var
-  v,p,e: Double;
-begin
-  v:=a/b;
-  v:=v+(pc24_fma(-v,b,a)-v*tail)/b;
-  if fpc_pc24_midpoint(v) then
-    begin
-      p:=v*tail;
-      e:=fpc_pc24_sum3(pc24_fma(-v,b,a),-p,-pc24_fma(v,tail,-p));
-      if b<0 then e:=-e;
-      exit(fpc_pc24_adjust(v,e));
-    end;
-  fpc_pc24_div_tail_impl:=Single(v);
-end;
-
-function fpc_pc24_rdiv_tail_impl(a,b,tail: Double): Single; inline;
-var
-  v,e: Double;
-begin
-  v:=b/a;
-  v:=v+(pc24_fma(-v,a,b)+tail)/a;
-  if fpc_pc24_midpoint(v) then
-    begin
-      e:=pc24_fma(-v,a,b)+tail;
-      if a<0 then e:=-e;
-      exit(fpc_pc24_adjust(v,e));
-    end;
-  fpc_pc24_rdiv_tail_impl:=Single(v);
-end;
 function fpc_pc24_add(a,b: Double): Single; compilerproc; inline;
 begin
   fpc_pc24_add:=fpc_pc24_add_impl(a,b);
@@ -273,7 +262,7 @@ end;
 
 function fpc_pc24_div(a,b: Double): Single; compilerproc; inline;
 begin
-  fpc_pc24_div:=fpc_pc24_div_impl(a,b);
+  fpc_pc24_div:=fpc_pc24_div_impl(a,b,0,dtNone);
 end;
 
 function fpc_pc24_sqr_single(a: Single): Single; compilerproc; inline;
@@ -313,13 +302,14 @@ end;
 
 function fpc_pc24_div_tail(a,b,tail: Double): Single; compilerproc; inline;
 begin
-  fpc_pc24_div_tail:=fpc_pc24_div_tail_impl(a,b,tail);
+  fpc_pc24_div_tail:=fpc_pc24_div_impl(a,b,tail,dtDenominator);
 end;
 
 function fpc_pc24_rdiv_tail(a,b,tail: Double): Single; compilerproc; inline;
 begin
-  fpc_pc24_rdiv_tail:=fpc_pc24_rdiv_tail_impl(a,b,tail);
+  fpc_pc24_rdiv_tail:=fpc_pc24_div_impl(b,a,tail,dtNumerator);
 end;
+
 function fpc_pc24_unrepresentable_equal(a: Double): Boolean; compilerproc; inline;
 begin
   { The compiler uses this only against a finite non-binary64 literal.

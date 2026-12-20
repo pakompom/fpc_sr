@@ -1893,6 +1893,11 @@ const
            ) or
            ((rt=realconstn) and
             (bestrealrec(trealconstnode(right).value_real).SpecialType in [fsPositive,fsNegative]) and
+            { A subnormal divisor can be normal in the compiler's wider
+              bestreal. Keep the division if its reciprocal could overflow
+              the operand type, even for an exact power of two. }
+            (not is_single(rd) or (bestrealrec(trealconstnode(right).value_real).Exponent>=-127)) and
+            (not is_double(rd) or (bestrealrec(trealconstnode(right).value_real).Exponent>=-1023)) and
             (
              (cs_opt_fastmath in current_settings.optimizerswitches) or
              { mantissa returns the mantissa/fraction without the hidden 1, so power of two means only the hidden

@@ -7,6 +7,8 @@ program tpc24precisiontemp;
 {$DELPHIORDER ON}
 {$inline off}
 
+uses Math;
+
 type
   TDoubleBits = record
     case Boolean of
@@ -147,6 +149,9 @@ var
   SavedControl, SavedStatus, ActualStatus: QWord;
 {$endif}
 begin
+  { The scale cases intentionally overflow and include a signalling NaN. }
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
+    exOverflow, exUnderflow, exPrecision]);
   for I := 0 to High(Inputs) do
     begin
       Input.Bits := Inputs[I];
@@ -165,6 +170,16 @@ begin
     Halt(4);
   if SelectType(Chain(1)) <> 2 then
     Halt(5);
+  { Neither reciprocal fits the operand type. Check the non-PC24 reference
+    independently so the same miscompilation on both paths cannot pass. }
+{$LEGACYPC24 OFF}
+  Input.Bits := 2;
+  if ReferenceScale(Input.Value, 6) <> 1 then
+    Halt(8);
+  ActualScale.Bits := 1;
+  if ActualScale.Value / Single(1.401298464324817e-45) <> 1 then
+    Halt(9);
+{$LEGACYPC24 ON}
 {$ifdef CPUAARCH64}
   SavedControl := ReadControl;
   SavedStatus := ReadStatus;
